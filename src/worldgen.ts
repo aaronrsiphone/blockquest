@@ -25,7 +25,11 @@ export class WorldGenerator {
     return Math.max(2, Math.min(WORLD_HEIGHT - 10, Math.floor(h)));
   }
 
-  generate(world: { setBlockRaw: (x: number, y: number, z: number, id: number) => void; getBlockRaw: (x: number, y: number, z: number) => number }) {
+  generate(world: {
+    setBlockRaw: (x: number, y: number, z: number, id: number) => void;
+    getBlockRaw: (x: number, y: number, z: number) => number;
+    setWaterSourceRaw: (x: number, y: number, z: number) => void;
+  }) {
     const s = this.seed;
     const heights = new Int16Array(WORLD_SIZE * WORLD_SIZE);
 
@@ -59,9 +63,10 @@ export class WorldGenerator {
           }
           world.setBlockRaw(x, y, z, id);
         }
-        // Water fill
+        // Water fill (marked as permanent source blocks)
         for (let y = h + 1; y <= WATER_LEVEL; y++) {
           world.setBlockRaw(x, y, z, WATER);
+          world.setWaterSourceRaw(x, y, z);
         }
       }
     }

@@ -1,12 +1,42 @@
 // Chunked world storage, greedy-ish face meshing with vertex AO, DDA raycasting.
 import * as THREE from 'three';
-import { AIR, WATER, GLASS, BLOCKS, isOpaque } from './blocks';
-import { WORLD_SIZE, WORLD_HEIGHT, WorldGenerator, WATER_LEVEL } from './worldgen';
+import { AIR, WATER, GLASS, BLOCKS, isOpaque, isSolid } from './blocks';
+import { WORLD_SIZE, WORLD_HEIGHT, WorldGenerator } from './worldgen';
 import type { TextureSet } from './textures';
 
 const CHUNK = 16;
 const CHUNKS_X = WORLD_SIZE / CHUNK;
 const CHUNKS_Z = WORLD_SIZE / CHUNK;
+
+// Water levels: 0 = none, 1-7 = flowing (7 also = falling), 8 = source.
+// Sources never dry up. Flowing water spreads sideways with level-1 and
+// dries when its feeder disappears.
+export const WATER_SOURCE = 8;
+const WATER_TICK = 0.2; // seconds between water simulation steps
+const WATER_BATCH = 160; // max cells processed per tick
+
+/** Visible height (0..1) of a water cell by level. */
+function waterHeight(lvl: number): number {
+  if (lvl >= 7) return 0.9; // full, flat surface
+  if (lvl <= 0) return 0.85; // legacy/default water without level info
+  return 0.18 + lvl * 0.1;
+}
+
+const H4: [number, number][] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
+
+const NEIGHBORS: [number, number, number][] = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, 1],
+  [0, 0, -1],
+];
 
 export interface RayHit {
   x: number; y: number; z: number;       // block coords
@@ -27,18 +57,22 @@ function newGeom(): GeomData {
 
 export class World {
   data: Uint8Array;
+  waterLevel: Uint8Array;
   seed: number;
   chunkMeshes: THREE.Mesh[][][] = []; // per chunk: [solid, glass, water]
   group = new THREE.Group();
-  edits = new Map<number, number>();
+  edits = new Map<number, [number, number]>(); // index -> [blockId, waterLevel]
   textures: TextureSet;
   materials: { solid: THREE.Material; glass: THREE.Material; water: THREE.Material };
   private queue: number[] = [];
+  private waterQueue = new Set<number>();
+  private waterTimer = 0;
 
-  constructor(seed: number, textures: TextureSet, savedEdits?: [number, number][]) {
+  constructor(seed: number, textures: TextureSet, savedEdits?: number[][]) {
     this.seed = seed;
     this.textures = textures;
     this.data = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
+    this.waterLevel = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
 
     const solid = new THREE.MeshLambertMaterial({
       map: textures.atlas,
@@ -60,12 +94,19 @@ export class World {
     });
     this.materials = { solid, glass, water };
 
-    if (savedEdits) for (const [k, v] of savedEdits) this.edits.set(k, v);
+    if (savedEdits)
+      for (const e of savedEdits) {
+        // entries are [idx, id] (legacy) or [idx, id, waterLevel]
+        this.edits.set(e[0], [e[1], e.length > 2 ? e[2] : e[1] === WATER ? WATER_SOURCE : 0]);
+      }
 
     const gen = new WorldGenerator(seed);
     gen.generate(this);
     // apply saved edits
-    for (const [k, v] of this.edits) this.data[k] = v;
+    for (const [k, [id, lvl]] of this.edits) {
+      this.data[k] = id;
+      this.waterLevel[k] = id === WATER ? lvl : 0;
+    }
 
     // build all chunk meshes
     for (let cx = 0; cx < CHUNKS_X; cx++) {
@@ -106,12 +147,16 @@ export class World {
     return this.getBlock(x, y, z);
   }
 
-  setBlock(x: number, y: number, z: number, id: number, record = true) {
+  setBlock(x: number, y: number, z: number, id: number, record = true, wlvl = 0) {
     if (!this.inBounds(x, y, z)) return;
     const i = this.idx(x, y, z);
-    if (this.data[i] === id) return;
+    if (this.data[i] === id && this.waterLevel[i] === (id === WATER ? wlvl : 0)) return;
     this.data[i] = id;
-    if (record) this.edits.set(i, id);
+    this.waterLevel[i] = id === WATER ? wlvl : 0;
+    if (record) this.edits.set(i, [id, this.waterLevel[i]]);
+    // water simulation: re-evaluate this cell and its neighbors
+    this.scheduleWaterIdx(i);
+    for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
     const cx = Math.floor(x / CHUNK);
     const cz = Math.floor(z / CHUNK);
     this.queueChunk(cx, cz);
@@ -127,13 +172,114 @@ export class World {
     if (!this.queue.includes(key)) this.queue.push(key);
   }
 
-  /** Process queued chunk rebuilds (call each frame). */
-  update() {
+  /** Process queued chunk rebuilds + water simulation (call each frame). */
+  update(dt = 0) {
     let n = 0;
     while (this.queue.length && n < 4) {
       const key = this.queue.shift()!;
       this.buildChunk(Math.floor(key / CHUNKS_Z), key % CHUNKS_Z);
       n++;
+    }
+    this.waterTimer += dt;
+    if (this.waterTimer >= WATER_TICK) {
+      this.waterTimer = 0;
+      this.tickWater();
+    }
+  }
+
+  // ---------------- water simulation ----------------
+
+  scheduleWater(x: number, y: number, z: number) {
+    if (!this.inBounds(x, y, z)) return;
+    this.waterQueue.add(this.idx(x, y, z));
+  }
+
+  private scheduleWaterIdx(i: number) {
+    this.waterQueue.add(i);
+  }
+
+  getWaterLevel(x: number, y: number, z: number): number {
+    if (!this.inBounds(x, y, z)) return 0;
+    return this.waterLevel[this.idx(x, y, z)];
+  }
+
+  /** Used by worldgen to mark lake water as permanent source blocks. */
+  setWaterSourceRaw(x: number, y: number, z: number) {
+    if (!this.inBounds(x, y, z)) return;
+    this.waterLevel[this.idx(x, y, z)] = WATER_SOURCE;
+  }
+
+  private decode(i: number): [number, number, number] {
+    const plane = WORLD_SIZE * WORLD_HEIGHT;
+    const x = Math.floor(i / plane);
+    const rem = i - x * plane;
+    const z = Math.floor(rem / WORLD_HEIGHT);
+    const y = rem - z * WORLD_HEIGHT;
+    return [x, y, z];
+  }
+
+  private tickWater() {
+    if (this.waterQueue.size === 0) return;
+    const batch = Array.from(this.waterQueue);
+    this.waterQueue.clear();
+    for (let i = 0; i < batch.length; i++) {
+      if (i >= WATER_BATCH) {
+        this.waterQueue.add(batch[i]); // defer overflow to next tick
+        continue;
+      }
+      const idx = batch[i];
+      if (this.data[idx] !== WATER) continue;
+      const [x, y, z] = this.decode(idx);
+      this.processWaterCell(x, y, z, idx);
+    }
+  }
+
+  private processWaterCell(x: number, y: number, z: number, idx: number) {
+    const lvl = this.waterLevel[idx];
+    const isSource = lvl >= WATER_SOURCE;
+    const flowLvl = isSource ? 7 : lvl;
+    const below = this.getBlock(x, y - 1, z);
+    const above = this.getBlock(x, y + 1, z);
+
+    // Flow down: create water below. A non-source cell with no water above
+    // MOVES down (removes itself) — no floating puddles, waterfall lips
+    // recede upward as they drain.
+    if (below === AIR) {
+      this.setBlock(x, y - 1, z, WATER, true, flowLvl);
+      if (!isSource && above !== WATER) {
+        this.setBlock(x, y, z, AIR);
+      }
+      return;
+    }
+
+    // Drying (non-source, supported): water survives while fed — water above
+    // or any horizontal water neighbor. Pools and floods are permanent.
+    if (!isSource) {
+      let fed = above === WATER;
+      if (!fed) {
+        for (const [dx, dz] of H4) {
+          if (this.getBlock(x + dx, y, z + dz) === WATER) {
+            fed = true;
+            break;
+          }
+        }
+      }
+      if (!fed) {
+        this.setBlock(x, y, z, AIR); // reschedules neighbors automatically
+        return;
+      }
+    }
+
+    // Spread sideways into air — unbounded, same level ("infinitely level").
+    // Solid ground always supports spreading (waterfall landings spread out);
+    // a water surface supports spreading only for cells NOT inside a falling
+    // column (above !== water), so columns don't spray sideways mid-fall.
+    if (isSolid(below) || (below === WATER && above !== WATER)) {
+      for (const [dx, dz] of H4) {
+        if (this.getBlock(x + dx, y, z + dz) === AIR) {
+          this.setBlock(x + dx, y, z + dz, WATER, true, flowLvl);
+        }
+      }
     }
   }
 
@@ -199,7 +345,13 @@ export class World {
   ];
 
   private addBlockFaces(g: GeomData, x: number, y: number, z: number, id: number, tiles: [number, number, number], isWater: boolean) {
-    const topOffset = isWater && this.getBlockForMesh(x, y + 1, z) !== WATER ? -0.12 : 0;
+    // Water surface height depends on flow level; full height when water sits
+    // directly above (no gap under the block above).
+    let hTop = 1;
+    if (isWater) {
+      const aboveWater = this.getBlockForMesh(x, y + 1, z) === WATER;
+      hTop = aboveWater ? 1 : waterHeight(this.getWaterLevel(x, y, z));
+    }
 
     for (const f of World.FACES) {
       const nx = x + f.n[0], ny = y + f.n[1], nz = z + f.n[2];
@@ -220,8 +372,7 @@ export class World {
 
       for (let vi = 0; vi < 4; vi++) {
         const v = f.verts[vi];
-        let vy = y + v[1];
-        if (v[1] === 1 && topOffset) vy += topOffset;
+        const vy = y + (v[1] === 1 ? hTop : 0);
         g.positions.push(x + v[0], vy, z + v[2]);
         g.normals.push(f.n[0], f.n[1], f.n[2]);
         // UVs: map quad corners to tile
@@ -296,12 +447,8 @@ export class World {
     return null;
   }
 
-  serializeEdits(): [number, number][] {
-    return Array.from(this.edits.entries());
-  }
-
-  waterLevel(): number {
-    return WATER_LEVEL;
+  serializeEdits(): number[][] {
+    return Array.from(this.edits.entries()).map(([k, [id, lvl]]) => [k, id, lvl]);
   }
 }
 

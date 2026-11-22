@@ -18,7 +18,7 @@ const DAY_LENGTH = 180; // seconds per full day
 
 interface SaveData {
   seed: number;
-  edits: [number, number][];
+  edits: number[][]; // [index, blockId, waterLevel] (legacy saves: [index, blockId])
   player: [number, number, number];
   time: number;
 }
@@ -575,7 +575,7 @@ class Game {
       }
     }
 
-    this.world.update();
+    this.world.update(dt);
     this.particles.update(dt);
     this.updateTnts(dt);
     this.updateSky(this.paused ? 0 : dt);

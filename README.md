@@ -72,6 +72,11 @@ saved while playing on :8044 (the icon) are separate from :5173 (dev).
 - Web Audio synthesized SFX: break, place, step, jump, fuse, explosion
 - World persistence: seed + block edits + player position in localStorage
 - Custom seeds from the start screen; Reset World for a fresh start
+- **Flowing water (infinite-level):** dig into a lake or dam a stream and
+  water flows into openings — it pours down holes, spreads across connected
+  ground at its own level without limit, pools permanently, and drains
+  slowly through holes in the bottom. Plug a waterfall's source and the
+  falling column recedes top-down
 - "Update Game" button on the start screen runs `git pull` on the local
   repo (via the :8044 server) and reloads — pull new versions with one click
 
