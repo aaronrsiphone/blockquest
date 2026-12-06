@@ -30,6 +30,23 @@ canvas { display: block; }
 }
 #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
 #crosshair::after { top: 50%; left: 0; height: 2px; width: 100%; transform: translateY(-50%); }
+/* Laser mode: red crosshair + a dot that flashes in the center on each shot */
+#crosshair.laser::before, #crosshair.laser::after {
+  background: rgba(255, 40, 40, 0.95);
+  mix-blend-mode: normal;
+}
+#crosshair-dot {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 10px; height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #ff2020;
+  box-shadow: 0 0 10px 3px rgba(255, 30, 30, 0.8);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+#crosshair-dot.hit { opacity: 1; transition: none; }
 
 /* ---------- Hotbar ---------- */
 #hotbar {
@@ -220,6 +237,35 @@ canvas { display: block; }
 }
 .cheat-row span { color: #ffd83d; font-weight: bold; }
 .cheat-row input { grid-column: 1 / -1; width: 100%; accent-color: #ffd83d; }
+.cheat-row input[type='checkbox'] {
+  grid-column: 2;
+  width: 22px; height: 22px;
+  justify-self: end;
+  cursor: pointer;
+}
+.cheat-row select {
+  grid-column: 2;
+  background: #10131f;
+  border: 2px solid #5a6478;
+  border-radius: 4px;
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.cheat-sep {
+  margin: 18px 0 4px;
+  color: #ffd83d;
+  font-size: 11px;
+  letter-spacing: 3px;
+  text-align: left;
+  border-bottom: 1px solid #5a6478;
+  padding-bottom: 4px;
+}
+.cheat-note { color: #7f8ca6; font-size: 11px; margin: 6px 0 0; text-align: left; line-height: 1.4; }
+.cheat-row { margin: 12px 0; }
+#cheat-panel { max-height: 94vh; overflow-y: auto; }
 .panel.hidden { display: none; }
 
 #save-msg { color: #7fe07f; font-size: 12px; min-height: 16px; margin-top: 6px; }

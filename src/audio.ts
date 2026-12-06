@@ -68,4 +68,6 @@ export class SoundFX {
   hiss() { this.noise(0.5, 0.12, 2200, 0.6, 'bandpass'); }
   foamPop() { this.noise(0.05, 0.05, 1600, 2, 'bandpass'); }
   click() { this.tone(600, 0.05, 0.12, 'square'); }
+  laser() { this.tone(1400, 0.16, 0.2, 'sawtooth', -1150); this.noise(0.1, 0.1, 3200, 1, 'highpass'); }
+  flatten() { this.noise(0.7, 0.45, 140, 0.5, 'lowpass'); this.tone(60, 0.5, 0.3, 'sine', -20); }
 }

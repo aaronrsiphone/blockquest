@@ -13,6 +13,7 @@ import { DebugMonitor } from './debug';
 import { AIR, WATER, TNT, BEDROCK, FOAM_CAN, FOAM, BLOCKS, HOTBAR } from './blocks';
 
 import { Cheats } from './cheats';
+import type { FlatBase } from './world';
 
 // Spray foam: how fast it expands. How much it fills comes from the cheat menu
 // (default radius ≈ 2.5, i.e. 64 block units).
@@ -20,6 +21,9 @@ const FOAM_RATE = 48; // blocks per second while expanding (minimum)
 const FOAM_MAX_TIME = 2.5; // big cheat-sized cans speed up to finish in about this long
 const FOAM_DELAY = 0.6; // seconds of hissing before expansion starts
 const FOAM_PUSH_INTERVAL = 0.08; // min seconds between shoves when the player blocks the only path
+const LASER_RANGE = 400; // the laser reaches across the whole world
+const LASER_REPEAT = 0.18; // seconds between shots while the button is held
+const LASER_UP = new THREE.Vector3(0, 1, 0);
 import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT } from './worldgen';
 
 const SAVE_KEY = 'blockquest_save_v1';
@@ -30,6 +34,7 @@ interface SaveData {
   edits: number[][]; // [index, blockId, waterLevel] (legacy saves: [index, blockId])
   player: [number, number, number];
   time: number;
+  flat?: FlatBase | null; // world was flattened by the cheat menu
 }
 
 class Game {
@@ -54,6 +59,9 @@ class Game {
   stars!: THREE.Points;
   clouds: THREE.Mesh[] = [];
   outline!: THREE.LineSegments;
+  laserBeam!: THREE.Mesh;
+  laserHeld = false; // mouse button down while the laser is on
+  laserCd = 0; // seconds until the next shot while held
 
   dayTime = 0.32; // 0..1
   clock = new THREE.Clock();
@@ -92,6 +100,7 @@ class Game {
     this.setupLighting();
     this.setupSky();
     this.setupOutline();
+    this.setupLaser();
 
     const tex = buildTextures();
     this.ui = new UI(tex.tileCanvasImage);
@@ -182,6 +191,17 @@ class Game {
     this.scene.add(this.outline);
   }
 
+  private setupLaser() {
+    // A thin red rod from just beside the camera to the block under the crosshair.
+    this.laserBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.008, 0.008, 1, 6, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.9, fog: false, depthWrite: false })
+    );
+    this.laserBeam.visible = false;
+    this.laserBeam.frustumCulled = false;
+    this.scene.add(this.laserBeam);
+  }
+
   // ---------------- world lifecycle ----------------
 
   newWorld(seed: number, saved?: SaveData) {
@@ -197,7 +217,7 @@ class Game {
     this.foams = [];
 
     const tex = buildTextures();
-    this.world = new World(seed, tex, saved?.edits);
+    this.world = new World(seed, tex, saved?.edits, saved?.flat ?? null);
     this.scene.add(this.world.group);
     this.setupClouds(tex.clouds);
 
@@ -237,6 +257,7 @@ class Game {
       edits: this.world.serializeEdits(),
       player: [this.player.pos.x, this.player.pos.y, this.player.pos.z],
       time: this.dayTime,
+      flat: this.world.flat,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -307,8 +328,18 @@ class Game {
 
     document.addEventListener('mousedown', (e) => {
       if (!this.controls.isLocked) return;
-      if (e.button === 0) this.breakBlock();
-      else if (e.button === 2) this.placeBlock();
+      if (e.button === 0) {
+        if (this.cheats.laser) {
+          this.laserHeld = this.cheats.rapidFire;
+          this.fireLaser();
+          this.laserCd = LASER_REPEAT;
+        } else {
+          this.breakBlock();
+        }
+      } else if (e.button === 2) this.placeBlock();
+    });
+    document.addEventListener('mouseup', (e) => {
+      if (e.button === 0) this.laserHeld = false;
     });
   }
 
@@ -403,7 +434,12 @@ class Game {
       this.openCheatsOnUnlock = false;
     });
 
-    this.cheats.bind(() => this.sfx.click());
+    this.cheats.bind({
+      onClick: () => this.sfx.click(),
+      onFlatten: () => this.flattenTerrain(),
+      onChange: () => this.ui.setLaser(this.cheats.laser),
+    });
+    this.ui.setLaser(this.cheats.laser);
     document.getElementById('cheats-btn')!.addEventListener('click', () => {
       this.sfx.click();
       this.showCheats(true);
@@ -428,6 +464,88 @@ class Game {
     const btn = document.getElementById('resume-btn') as HTMLButtonElement;
     if (resumeLabel) btn.textContent = resumeLabel;
     else btn.textContent = 'Resume Game';
+  }
+
+  // ---------------- level field (cheat) ----------------
+
+  /** Replace the terrain with a flat field at the cheat height; the player is set down on it. */
+  flattenTerrain() {
+    if (!this.world || !this.player) return;
+    const h = this.cheats.flatHeight;
+    for (const t of this.tnts) {
+      this.scene.remove(t.mesh);
+      t.mesh.geometry.dispose();
+    }
+    this.tnts = [];
+    this.foams = [];
+    this.world.applyFlat(h, this.cheats.flatBlock);
+
+    const p = this.player.pos;
+    const x = THREE.MathUtils.clamp(p.x, 1, WORLD_SIZE - 1);
+    const z = THREE.MathUtils.clamp(p.z, 1, WORLD_SIZE - 1);
+    const y = h + 1.01;
+    p.set(x, y, z);
+    this.player.vel.set(0, 0, 0);
+    this.player.spawnPoint.set(x, y, z);
+    this.camera.position.set(x, y + 1.62, z);
+    this.outline.visible = false;
+    this.sfx.flatten();
+  }
+
+  // ---------------- laser (cheat) ----------------
+
+  private fireLaser() {
+    this.ui.flashCrosshair();
+    this.sfx.laser();
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const limit = this.cheats.laserPierce ? Infinity : 1;
+    const hits = this.world.raycastAll(this.camera.position, dir, LASER_RANGE, limit);
+    for (const hit of hits) this.vaporize(hit.x, hit.y, hit.z);
+  }
+
+  private vaporize(x: number, y: number, z: number) {
+    const id = this.world.getBlock(x, y, z);
+    if (id === AIR) return;
+    if (id === TNT) {
+      this.igniteTnt(x, y, z);
+      return;
+    }
+    if (id === FOAM_CAN) {
+      this.triggerFoam(x, y, z);
+      return;
+    }
+    // Vaporize: everything goes, bedrock included.
+    this.world.setBlock(x, y, z, AIR);
+    const color = this.world.textures.tileColors[BLOCKS[id].tiles[1]];
+    this.particles.burst(x + 0.5, y + 0.5, z + 0.5, color, 12, 4);
+    this.particles.burst(x + 0.5, y + 0.5, z + 0.5, '#ff2222', 8, 3);
+  }
+
+  /** Keep the beam drawn from the camera to the block under the crosshair; auto-fire while held. */
+  private updateLaser(dt: number) {
+    const on = this.cheats.laser && this.controls.isLocked && !this.paused;
+    this.laserBeam.visible = on;
+    if (!on) {
+      this.laserHeld = false;
+      return;
+    }
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    // Start beside the eye so the beam reads as a line converging on the crosshair.
+    const origin = this.camera.position.clone().add(new THREE.Vector3(0.24, -0.22, -0.3).applyQuaternion(this.camera.quaternion));
+    // Fixed aim: always a set distance down the crosshair line, independent of what it hits.
+    const end = this.camera.position.clone().addScaledVector(dir, 240);
+    const seg = end.clone().sub(origin);
+    this.laserBeam.position.copy(origin).addScaledVector(seg, 0.5);
+    this.laserBeam.scale.set(1, Math.max(0.01, seg.length()), 1);
+    this.laserBeam.quaternion.setFromUnitVectors(LASER_UP, seg.normalize());
+
+    this.laserCd -= dt;
+    if (this.laserHeld && this.laserCd <= 0) {
+      this.fireLaser();
+      this.laserCd = LASER_REPEAT;
+    }
   }
 
   // ---------------- block interaction ----------------
@@ -799,6 +917,7 @@ class Game {
     } else {
       this.outline.visible = false;
     }
+    this.updateLaser(dt);
 
     this.renderer.render(this.scene, this.camera);
   }

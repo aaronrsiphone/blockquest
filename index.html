@@ -4,12 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BLOCKQUEST</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body>
     <div id="app"></div>
 
     <!-- HUD -->
-    <div id="crosshair" class="hidden"></div>
+    <div id="crosshair" class="hidden"><div id="crosshair-dot"></div></div>
     <div id="hotbar" class="hidden"></div>
     <div id="hud-hint" class="hidden">Left-click: break &nbsp;•&nbsp; Right-click: place &nbsp;•&nbsp; Click TNT to ignite &nbsp;•&nbsp; Click Spray Foam to expand</div>
     <div id="hud-time" class="hidden"></div>
@@ -64,6 +65,35 @@
           <span id="cheat-foamRadius-val"></span>
           <input id="cheat-foamRadius" type="range" />
         </div>
+        <div class="cheat-sep">TERRAIN</div>
+        <div class="cheat-row">
+          <label for="cheat-flatHeight">📏 Level field height</label>
+          <span id="cheat-flatHeight-val"></span>
+          <input id="cheat-flatHeight" type="range" />
+        </div>
+        <div class="cheat-row">
+          <label for="cheat-flatBlock">Surface material</label>
+          <select id="cheat-flatBlock"></select>
+        </div>
+        <button id="cheat-flatten-btn" class="btn small">🚜 Flatten terrain</button>
+        <p class="cheat-note">Replaces all hills, trees, caves and water with a flat field.</p>
+        <div class="cheat-sep">LASER</div>
+        <div class="cheat-row">
+          <label for="cheat-laser">🔴 Red laser</label>
+          <input id="cheat-laser" type="checkbox" />
+        </div>
+        <div class="cheat-row">
+          <label for="cheat-laserMode">Laser hits</label>
+          <select id="cheat-laserMode">
+            <option value="first">First block only</option>
+            <option value="pierce">Every block to map edge</option>
+          </select>
+        </div>
+        <div class="cheat-row">
+          <label for="cheat-rapid">Rapid fire (hold)</label>
+          <input id="cheat-rapid" type="checkbox" />
+        </div>
+        <p class="cheat-note">The beam reaches anywhere. Click (or hold) to vaporize the block it hits, or to set off TNT and spray foam from a distance.</p>
         <button id="cheat-reset-btn" class="btn small">Reset to defaults</button>
         <button id="cheat-back-btn" class="btn">Back</button>
       </div>
