@@ -10,6 +10,8 @@ export class UI {
   hotbarEl: HTMLElement;
   hudHint: HTMLElement;
   hudTime: HTMLElement;
+  private crosshairDot: HTMLElement;
+  private hitTimer = 0;
   selected = 0;
   private slots: HTMLElement[] = [];
   private onSlotChange?: (i: number) => void;
@@ -22,6 +24,7 @@ export class UI {
     this.pauseScreen = document.getElementById('pause-screen')!;
     this.loadingScreen = document.getElementById('loading-screen')!;
     this.crosshair = document.getElementById('crosshair')!;
+    this.crosshairDot = document.getElementById('crosshair-dot')!;
     this.hotbarEl = document.getElementById('hotbar')!;
     this.hudHint = document.getElementById('hud-hint')!;
     this.hudTime = document.getElementById('hud-time')!;
@@ -74,5 +77,19 @@ export class UI {
 
   setTimeText(t: string) {
     this.hudTime.textContent = t;
+  }
+
+  /** Laser mode: red crosshair. */
+  setLaser(on: boolean) {
+    this.crosshair.classList.toggle('laser', on);
+  }
+
+  /** Flash the red dot in the center of the crosshair (one laser shot). */
+  flashCrosshair() {
+    this.crosshairDot.classList.remove('hit');
+    void this.crosshairDot.offsetWidth; // restart the fade
+    this.crosshairDot.classList.add('hit');
+    clearTimeout(this.hitTimer);
+    this.hitTimer = window.setTimeout(() => this.crosshairDot.classList.remove('hit'), 130);
   }
 }

@@ -1,6 +1,6 @@
 // Chunked world storage, greedy-ish face meshing with vertex AO, DDA raycasting.
 import * as THREE from 'three';
-import { AIR, WATER, GLASS, BLOCKS, isOpaque, isSolid } from './blocks';
+import { AIR, WATER, GLASS, BLOCKS, DIRT, GRASS, BEDROCK, isOpaque, isSolid } from './blocks';
 import { WORLD_SIZE, WORLD_HEIGHT, WorldGenerator } from './worldgen';
 import { ATLAS_COLS, ATLAS_ROWS } from './textures';
 import type { TextureSet } from './textures';
@@ -39,6 +39,12 @@ const NEIGHBORS: [number, number, number][] = [
   [0, 0, -1],
 ];
 
+/** A world flattened by the cheat menu: level field of `block` with its surface at y=`height`. */
+export interface FlatBase {
+  height: number;
+  block: number;
+}
+
 export interface RayHit {
   x: number; y: number; z: number;       // block coords
   nx: number; ny: number; nz: number;    // face normal
@@ -63,13 +69,15 @@ export class World {
   chunkMeshes: THREE.Mesh[][][] = []; // per chunk: [solid, glass, water]
   group = new THREE.Group();
   edits = new Map<number, [number, number]>(); // index -> [blockId, waterLevel]
+  /** Set when the terrain has been flattened; edits are stored relative to this base. */
+  flat: FlatBase | null = null;
   textures: TextureSet;
   materials: { solid: THREE.Material; glass: THREE.Material; water: THREE.Material };
   private queue: number[] = [];
   private waterQueue = new Set<number>();
   private waterTimer = 0;
 
-  constructor(seed: number, textures: TextureSet, savedEdits?: number[][]) {
+  constructor(seed: number, textures: TextureSet, savedEdits?: number[][], savedFlat: FlatBase | null = null) {
     this.seed = seed;
     this.textures = textures;
     this.data = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
@@ -102,7 +110,12 @@ export class World {
       }
 
     const gen = new WorldGenerator(seed);
-    gen.generate(this);
+    if (savedFlat) {
+      this.flat = savedFlat;
+      this.fillFlat();
+    } else {
+      gen.generate(this);
+    }
     // apply saved edits
     for (const [k, [id, lvl]] of this.edits) {
       this.data[k] = id;
@@ -154,7 +167,11 @@ export class World {
     if (this.data[i] === id && this.waterLevel[i] === (id === WATER ? wlvl : 0)) return;
     this.data[i] = id;
     this.waterLevel[i] = id === WATER ? wlvl : 0;
-    if (record) this.edits.set(i, [id, this.waterLevel[i]]);
+    if (record) {
+      // In a flattened world only differences from the level field are kept.
+      if (this.flat && id === this.flatBlockAt(y)) this.edits.delete(i);
+      else this.edits.set(i, [id, this.waterLevel[i]]);
+    }
     // water simulation: re-evaluate this cell and its neighbors
     this.scheduleWaterIdx(i);
     for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
@@ -165,6 +182,39 @@ export class World {
     if (x % CHUNK === CHUNK - 1) this.queueChunk(cx + 1, cz);
     if (z % CHUNK === 0) this.queueChunk(cx, cz - 1);
     if (z % CHUNK === CHUNK - 1) this.queueChunk(cx, cz + 1);
+  }
+
+  // ---------------- flattened terrain ----------------
+
+  /** Block of the level field at height y: bedrock floor, fill, surface, then air. */
+  private flatBlockAt(y: number): number {
+    const { height, block } = this.flat!;
+    if (y === 0) return BEDROCK;
+    if (y < height) return block === GRASS ? DIRT : block;
+    if (y === height) return block;
+    return AIR;
+  }
+
+  private fillFlat() {
+    for (let x = 0; x < WORLD_SIZE; x++) {
+      for (let z = 0; z < WORLD_SIZE; z++) {
+        const base = (x * WORLD_SIZE + z) * WORLD_HEIGHT;
+        for (let y = 0; y < WORLD_HEIGHT; y++) {
+          this.data[base + y] = this.flatBlockAt(y);
+          this.waterLevel[base + y] = 0;
+        }
+      }
+    }
+  }
+
+  /** Replace every hill, tree, lake and cave with a level field. Erases all edits. */
+  applyFlat(height: number, block: number) {
+    this.flat = { height, block };
+    this.fillFlat();
+    this.edits.clear();
+    this.waterQueue.clear();
+    this.queue.length = 0;
+    for (let cx = 0; cx < CHUNKS_X; cx++) for (let cz = 0; cz < CHUNKS_Z; cz++) this.buildChunk(cx, cz);
   }
 
   private queueChunk(cx: number, cz: number) {

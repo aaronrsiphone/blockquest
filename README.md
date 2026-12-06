@@ -53,6 +53,22 @@ saved while playing on :8044 (the icon) are separate from :5173 (dev).
 | Right click | Place selected block |
 | 1–9 / mouse wheel | Select hotbar block |
 | Esc | Pause menu (Resume / Save World / Reset World) |
+| C | Cheat menu (see below) |
+
+## Cheat menu
+
+Open with **C** (or *Cheats* on the pause menu). Settings are remembered.
+
+- **TNT blast radius** and **spray foam radius** sliders
+- **Level field:** pick a height from 0 to the world top and a surface
+  material (Dirt, Stone, Grass, Sand), then press *Flatten terrain*. Every
+  hill, tree, cave and lake is replaced by a flat field; you are set down on
+  top of it. Like any other world change it is kept when you *Save World*.
+- **Red laser:** the crosshair turns red and a red beam runs from you to
+  whatever is under the crosshair, at any distance. Click (or hold) to
+  vaporize that block — bedrock included — or to set off TNT and spray foam
+  cans from far away. A red dot flashes in the center of the crosshair on
+  every shot.
 
 ## Features
 
@@ -93,7 +109,8 @@ src/
   noise.ts     — seeded value noise / fbm
   particles.ts — break & explosion particles
   audio.ts     — synthesized sound effects
-  ui.ts        — hotbar, screens, HUD
+  cheats.ts    — cheat menu settings (TNT/foam size, level field, laser)
+  debug.ts     — input/pointer-lock diagnostics
 test/          — Playwright smoke tests + PNG pixel analysis
 ```
 
