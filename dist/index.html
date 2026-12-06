@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BLOCKQUEST</title>
-    <script type="module" crossorigin src="/assets/index-Dl0bcEv4.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index--teVGKuT.css">
+    <script type="module" crossorigin src="/assets/index-8pTYSjPe.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Tm84e5IW.css">
   </head>
   <body>
     <div id="app"></div>
@@ -13,7 +13,7 @@
     <!-- HUD -->
     <div id="crosshair" class="hidden"></div>
     <div id="hotbar" class="hidden"></div>
-    <div id="hud-hint" class="hidden">Left-click: break &nbsp;•&nbsp; Right-click: place &nbsp;•&nbsp; Click TNT to ignite</div>
+    <div id="hud-hint" class="hidden">Left-click: break &nbsp;•&nbsp; Right-click: place &nbsp;•&nbsp; Click TNT to ignite &nbsp;•&nbsp; Click Spray Foam to expand</div>
     <div id="hud-time" class="hidden"></div>
 
     <!-- Start screen -->
@@ -38,18 +38,36 @@
           <div><b>LMB</b> break</div>
           <div><b>RMB</b> place</div>
           <div><b>Esc</b> pause</div>
+          <div><b>C</b> cheats</div>
         </div>
       </div>
     </div>
 
     <!-- Pause menu -->
     <div id="pause-screen" class="hidden">
-      <div class="panel">
+      <div class="panel" id="pause-panel">
         <h1 class="title small">PAUSED</h1>
         <button id="resume-btn" class="btn">Resume Game</button>
         <button id="save-btn" class="btn">Save World</button>
         <button id="reset-btn" class="btn danger">Reset World</button>
+        <button id="cheats-btn" class="btn small">🧪 Cheats (C)</button>
         <div id="save-msg"></div>
+      </div>
+      <div class="panel hidden" id="cheat-panel">
+        <h1 class="title small">CHEATS</h1>
+        <p class="subtitle">for funsies</p>
+        <div class="cheat-row">
+          <label for="cheat-tntRadius">💥 TNT blast radius</label>
+          <span id="cheat-tntRadius-val"></span>
+          <input id="cheat-tntRadius" type="range" />
+        </div>
+        <div class="cheat-row">
+          <label for="cheat-foamRadius">🧽 Spray foam radius</label>
+          <span id="cheat-foamRadius-val"></span>
+          <input id="cheat-foamRadius" type="range" />
+        </div>
+        <button id="cheat-reset-btn" class="btn small">Reset to defaults</button>
+        <button id="cheat-back-btn" class="btn">Back</button>
       </div>
     </div>
 

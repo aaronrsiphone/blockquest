@@ -4,7 +4,7 @@ import { TILE } from './blocks';
 import { makeRng } from './noise';
 
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 2;
+export const ATLAS_ROWS = 3;
 export const TILE_PX = 16;
 
 function tileCanvas(): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -146,6 +146,30 @@ const painters: Record<number, Painter> = {
     ctx.fillRect(6, 0, 4, 16);
     ctx.fillRect(0, 6, 16, 4);
     ctx.fillStyle = '#f5f0e6';
+    ctx.fillRect(7, 7, 2, 2);
+  },
+  [TILE.foam]: (ctx, rng) => {
+    speckle(ctx, rng, '#e8d27a', 12);
+    // bubbly pores
+    for (let i = 0; i < 14; i++) {
+      const x = Math.floor(rng() * 15), y = Math.floor(rng() * 15);
+      ctx.fillStyle = rng() < 0.5 ? '#c9ae55' : '#f6e7a6';
+      ctx.fillRect(x, y, 1 + Math.floor(rng() * 2), 1);
+    }
+  },
+  [TILE.foamCanSide]: (ctx, rng) => {
+    speckle(ctx, rng, '#3a7bd5', 12);
+    ctx.fillStyle = '#e8d27a';
+    ctx.fillRect(0, 5, 16, 6);
+    ctx.fillStyle = '#222';
+    ctx.font = 'bold 5px monospace';
+    ctx.fillText('FOAM', 1, 9.5);
+  },
+  [TILE.foamCanTop]: (ctx, rng) => {
+    speckle(ctx, rng, '#3a7bd5', 12);
+    ctx.fillStyle = '#bbb';
+    ctx.fillRect(5, 5, 6, 6);
+    ctx.fillStyle = '#e8d27a';
     ctx.fillRect(7, 7, 2, 2);
   },
   [TILE.bedrock]: (ctx, rng) => {

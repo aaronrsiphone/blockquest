@@ -10,7 +10,16 @@ import { Particles } from './particles';
 import { SoundFX } from './audio';
 import { UI } from './ui';
 import { DebugMonitor } from './debug';
-import { AIR, WATER, TNT, BEDROCK, BLOCKS, HOTBAR } from './blocks';
+import { AIR, WATER, TNT, BEDROCK, FOAM_CAN, FOAM, BLOCKS, HOTBAR } from './blocks';
+
+import { Cheats } from './cheats';
+
+// Spray foam: how fast it expands. How much it fills comes from the cheat menu
+// (default radius ≈ 2.5, i.e. 64 block units).
+const FOAM_RATE = 48; // blocks per second while expanding (minimum)
+const FOAM_MAX_TIME = 2.5; // big cheat-sized cans speed up to finish in about this long
+const FOAM_DELAY = 0.6; // seconds of hissing before expansion starts
+const FOAM_PUSH_INTERVAL = 0.08; // min seconds between shoves when the player blocks the only path
 import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT } from './worldgen';
 
 const SAVE_KEY = 'blockquest_save_v1';
@@ -52,6 +61,18 @@ class Game {
   stepDist = 0;
   shake = 0;
   tnts: { mesh: THREE.Mesh; x: number; y: number; z: number; t: number }[] = [];
+  cheats = new Cheats();
+  private openCheatsOnUnlock = false;
+  foams: {
+    x: number; y: number; z: number; t: number;
+    rate: number; // blocks per second
+    left: number; // block units still to fill
+    acc: number; // fractional blocks owed this frame
+    frontier: [number, number, number][];
+    blocked: [number, number, number][]; // cells skipped because the player was in them
+    pushCd: number; // seconds until the foam may shove the player again
+    seen: Set<string>;
+  }[] = [];
   fovTarget = 75;
 
   constructor() {
@@ -173,6 +194,7 @@ class Game {
     }
     for (const t of this.tnts) this.scene.remove(t.mesh);
     this.tnts = [];
+    this.foams = [];
 
     const tex = buildTextures();
     this.world = new World(seed, tex, saved?.edits);
@@ -248,9 +270,14 @@ class Game {
           this.input.descend = true;
           break;
       }
+      if (e.code === 'KeyC' && this.controls.isLocked) {
+        this.openCheatsOnUnlock = true;
+        this.controls.unlock();
+      }
       if (e.code.startsWith('Digit')) {
         const n = parseInt(e.code.slice(5), 10);
         if (n >= 1 && n <= 9) this.ui.selectSlot(n - 1);
+        else if (n === 0 && HOTBAR.length >= 10) this.ui.selectSlot(9);
       }
     });
     document.addEventListener('keyup', (e) => {
@@ -371,15 +398,33 @@ class Game {
       if (this.running) {
         this.paused = true;
         this.showPause(true);
+        if (this.openCheatsOnUnlock) this.showCheats(true);
       }
+      this.openCheatsOnUnlock = false;
+    });
+
+    this.cheats.bind(() => this.sfx.click());
+    document.getElementById('cheats-btn')!.addEventListener('click', () => {
+      this.sfx.click();
+      this.showCheats(true);
+    });
+    document.getElementById('cheat-back-btn')!.addEventListener('click', () => {
+      this.sfx.click();
+      this.showCheats(false);
     });
     this.controls.addEventListener('lock', () => {
       this.paused = false;
     });
   }
 
+  private showCheats(show: boolean) {
+    document.getElementById('pause-panel')!.classList.toggle('hidden', show);
+    document.getElementById('cheat-panel')!.classList.toggle('hidden', !show);
+  }
+
   private showPause(show: boolean, resumeLabel?: string) {
     this.ui.pauseScreen.classList.toggle('hidden', !show);
+    this.showCheats(false);
     const btn = document.getElementById('resume-btn') as HTMLButtonElement;
     if (resumeLabel) btn.textContent = resumeLabel;
     else btn.textContent = 'Resume Game';
@@ -400,6 +445,10 @@ class Game {
     if (id === AIR || id === BEDROCK) return;
     if (id === TNT) {
       this.igniteTnt(hit.x, hit.y, hit.z);
+      return;
+    }
+    if (id === FOAM_CAN) {
+      this.triggerFoam(hit.x, hit.y, hit.z);
       return;
     }
     this.world.setBlock(hit.x, hit.y, hit.z, AIR);
@@ -442,12 +491,13 @@ class Game {
   }
 
   private explode(x: number, y: number, z: number) {
-    const R = 4.6;
+    const R = this.cheats.tntRadius;
+    const r = Math.ceil(R);
     this.sfx.explode();
-    this.shake = 1;
-    for (let dx = -5; dx <= 5; dx++)
-      for (let dy = -5; dy <= 5; dy++)
-        for (let dz = -5; dz <= 5; dz++) {
+    this.shake = Math.min(2.5, R / 4.6);
+    for (let dx = -r; dx <= r; dx++)
+      for (let dy = -r; dy <= r; dy++)
+        for (let dz = -r; dz <= r; dz++) {
           const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
           if (d > R) continue;
           const bx = x + dx, by = y + dy, bz = z + dz;
@@ -459,11 +509,141 @@ class Game {
             this.igniteTnt(bx, by, bz);
             continue;
           }
+          if (id === FOAM_CAN) {
+            // Touching the TNT (faces, edges or corners): the canister is
+            // destroyed. With at least one block of space between them, the
+            // blast sets it off instead. Always one or the other, never skipped
+            // by the ragged edge, so chain setups behave predictably.
+            const touching = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) <= 1;
+            if (touching) this.world.setBlock(bx, by, bz, AIR);
+            else this.triggerFoam(bx, by, bz);
+            continue;
+          }
           if (d > R - 1.6 && Math.random() < 0.4) continue; // ragged edge
           this.world.setBlock(bx, by, bz, AIR);
         }
     for (let i = 0; i < 5; i++)
       this.particles.burst(x + 0.5, y + 0.5, z + 0.5, i % 2 ? '#555555' : '#dd8833', 16, 8);
+  }
+
+  // ---------------- Spray foam ----------------
+  // The opposite of TNT: instead of clearing every block within a radius, a
+  // canister expands into a fixed number of empty (air/water) block units,
+  // growing outward from the canister, nearest cells first. In open air it
+  // forms a rough blob; inside a cave or hole it fills the cavity.
+
+  private triggerFoam(x: number, y: number, z: number) {
+    // canister becomes the first foam block
+    this.world.setBlock(x, y, z, FOAM);
+    const seen = new Set<string>([`${x},${y},${z}`]);
+    const volume = this.cheats.foamVolume;
+    const rate = Math.max(FOAM_RATE, volume / FOAM_MAX_TIME);
+    const f = { x, y, z, t: 0, rate, left: volume - 1, acc: 0, frontier: [] as [number, number, number][], blocked: [] as [number, number, number][], pushCd: 0, seen };
+    this.pushFoamNeighbors(f, x, y, z);
+    this.foams.push(f);
+    this.sfx.hiss();
+    const color = this.world.textures.tileColors[BLOCKS[FOAM].tiles[1]];
+    this.particles.burst(x + 0.5, y + 0.5, z + 0.5, color, 10, 2);
+  }
+
+  private pushFoamNeighbors(f: (typeof this.foams)[number], x: number, y: number, z: number) {
+    const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    for (const [dx, dy, dz] of dirs) {
+      const nx = x + dx, ny = y + dy, nz = z + dz;
+      const k = `${nx},${ny},${nz}`;
+      if (f.seen.has(k)) continue;
+      f.seen.add(k);
+      f.frontier.push([nx, ny, nz]);
+    }
+  }
+
+  private playerOverlaps(x: number, y: number, z: number): boolean {
+    const p = this.player.pos;
+    return x + 1 > p.x - 0.31 && x < p.x + 0.31 && y + 1 > p.y && y < p.y + 1.8 && z + 1 > p.z - 0.31 && z < p.z + 0.31;
+  }
+
+  /** Remove and return the cell nearest the canister (slight bias to fill downward first). */
+  private popNearestCell(f: (typeof this.foams)[number], list: [number, number, number][]) {
+    let best = 0, bestD = Infinity;
+    for (let j = 0; j < list.length; j++) {
+      const [cx, cy, cz] = list[j];
+      const dx = cx - f.x, dy = cy - f.y, dz = cz - f.z;
+      const d = dx * dx + dz * dz + dy * dy * (dy > 0 ? 1.6 : 0.8);
+      if (d < bestD) { bestD = d; best = j; }
+    }
+    const cell = list[best];
+    list[best] = list[list.length - 1];
+    list.pop();
+    return cell;
+  }
+
+  /**
+   * Shove the player just far enough that they no longer overlap the given
+   * cell: straight up onto it, or sideways out of it, whichever is the
+   * shortest move into free space. Returns false if they're wedged in.
+   */
+  private pushPlayerOutOf(cx: number, cy: number, cz: number): boolean {
+    const p = this.player.pos;
+    const W = 0.31;
+    const options: [number, number, number][] = [
+      [p.x, cy + 1, p.z], // up, standing on the new foam
+      [cx + 1 + W, p.y, p.z],
+      [cx - W, p.y, p.z],
+      [p.x, p.y, cz + 1 + W],
+      [p.x, p.y, cz - W],
+    ];
+    let best: [number, number, number] | null = null, bestD = Infinity;
+    for (const o of options) {
+      const d = Math.abs(o[0] - p.x) + Math.abs(o[1] - p.y) + Math.abs(o[2] - p.z);
+      if (d < bestD - 1e-6 && !this.player.collides(o[0], o[1], o[2])) { best = o; bestD = d; }
+    }
+    if (!best) return false;
+    const up = best[1] > p.y;
+    p.set(best[0], best[1], best[2]);
+    if (up) this.player.vel.y = Math.max(this.player.vel.y, 2); // little pop upward
+    return true;
+  }
+
+  private updateFoams(dt: number) {
+    for (let i = this.foams.length - 1; i >= 0; i--) {
+      const f = this.foams[i];
+      f.t += dt;
+      if (f.t < FOAM_DELAY) continue;
+      f.pushCd = Math.max(0, f.pushCd - dt);
+      f.acc = Math.min(f.acc + f.rate * dt, Math.max(4, f.rate * 0.1));
+      let placed = 0;
+      while (f.acc >= 1 && f.left > 0) {
+        let cell: [number, number, number];
+        let fromBlocked = false;
+        if (f.frontier.length) {
+          cell = this.popNearestCell(f, f.frontier);
+        } else if (f.blocked.length && f.pushCd <= 0) {
+          // No other way to go: the player is the only path left.
+          cell = this.popNearestCell(f, f.blocked);
+          fromBlocked = true;
+        } else break;
+        const [cx, cy, cz] = cell;
+        if (!this.world.inBounds(cx, cy, cz)) continue;
+        const id = this.world.getBlock(cx, cy, cz);
+        if (id !== AIR && id !== WATER) continue; // solid: foam can't go here
+        if (this.playerOverlaps(cx, cy, cz)) {
+          if (!fromBlocked) {
+            f.blocked.push(cell); // go around the player while there's another path
+            continue;
+          }
+          if (!this.pushPlayerOutOf(cx, cy, cz)) continue; // wedged: never crush the player
+          f.pushCd = FOAM_PUSH_INTERVAL;
+        }
+        this.world.setBlock(cx, cy, cz, FOAM);
+        this.pushFoamNeighbors(f, cx, cy, cz);
+        f.left--;
+        f.acc--;
+        placed++;
+        if (placed % 4 === 1) this.particles.burst(cx + 0.5, cy + 0.5, cz + 0.5, '#f6e7a6', 3, 1.5);
+      }
+      if (placed) this.sfx.foamPop();
+      if (f.left <= 0 || (!f.frontier.length && !f.blocked.length)) this.foams.splice(i, 1);
+    }
   }
 
   private updateTnts(dt: number) {
@@ -578,6 +758,7 @@ class Game {
     this.world.update(dt);
     this.particles.update(dt);
     this.updateTnts(dt);
+    this.updateFoams(dt);
     this.updateSky(this.paused ? 0 : dt);
 
     // camera follows player + bob

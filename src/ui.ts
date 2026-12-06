@@ -34,7 +34,7 @@ export class UI {
       slot.className = 'slot';
       const num = document.createElement('span');
       num.className = 'num';
-      num.textContent = String(i + 1);
+      num.textContent = String((i + 1) % 10);
       const icon = document.createElement('canvas');
       icon.width = 48;
       icon.height = 48;
@@ -51,7 +51,8 @@ export class UI {
   }
 
   selectSlot(i: number) {
-    this.selected = ((i % 9) + 9) % 9;
+    const n = HOTBAR.length;
+    this.selected = ((i % n) + n) % n;
     this.slots.forEach((s, j) => s.classList.toggle('selected', j === this.selected));
     this.onSlotChange?.(this.selected);
   }

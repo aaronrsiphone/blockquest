@@ -65,5 +65,7 @@ export class SoundFX {
     this.tone(45, 0.9, 0.4, 'sine', -15);
   }
   fuse() { this.noise(0.3, 0.15, 3000, 0.5, 'highpass'); }
+  hiss() { this.noise(0.5, 0.12, 2200, 0.6, 'bandpass'); }
+  foamPop() { this.noise(0.05, 0.05, 1600, 2, 'bandpass'); }
   click() { this.tone(600, 0.05, 0.12, 'square'); }
 }

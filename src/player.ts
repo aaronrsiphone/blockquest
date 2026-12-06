@@ -131,7 +131,7 @@ export class Player {
     void now;
   }
 
-  private collides(px: number, py: number, pz: number): boolean {
+  collides(px: number, py: number, pz: number): boolean {
     const x0 = Math.floor(px - WIDTH / 2), x1 = Math.floor(px + WIDTH / 2);
     const y0 = Math.floor(py), y1 = Math.floor(py + HEIGHT - 0.001);
     const z0 = Math.floor(pz - WIDTH / 2), z1 = Math.floor(pz + WIDTH / 2);

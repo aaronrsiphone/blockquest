@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { AIR, WATER, GLASS, BLOCKS, isOpaque, isSolid } from './blocks';
 import { WORLD_SIZE, WORLD_HEIGHT, WorldGenerator } from './worldgen';
+import { ATLAS_COLS, ATLAS_ROWS } from './textures';
 import type { TextureSet } from './textures';
 
 const CHUNK = 16;
@@ -457,7 +458,7 @@ export class World {
 const UV_MAP = [0, 1, 2, 3];
 
 function tileUV(tile: number): number[] {
-  const cols = 8, rows = 2;
+  const cols = ATLAS_COLS, rows = ATLAS_ROWS;
   const eps = 0.02 / 16; // small inset to avoid bleeding
   const u0 = (tile % cols) / cols + eps;
   const v1 = 1 - Math.floor(tile / cols) / rows - eps;

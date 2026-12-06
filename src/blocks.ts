@@ -14,6 +14,8 @@ export const COAL = 10;
 export const DIAMOND = 11;
 export const TNT = 12;
 export const BEDROCK = 13;
+export const FOAM_CAN = 14; // spray foam canister: click to expand
+export const FOAM = 15; // expanded, hardened spray foam
 
 // Tile indices in the atlas (8 columns).
 export const TILE = {
@@ -32,6 +34,9 @@ export const TILE = {
   tntSide: 12,
   tntTop: 13,
   bedrock: 14,
+  foam: 15,
+  foamCanSide: 16,
+  foamCanTop: 17,
 };
 
 export interface BlockDef {
@@ -57,10 +62,12 @@ export const BLOCKS: Record<number, BlockDef> = {
   [DIAMOND]: { id: DIAMOND, name: 'Diamond Ore', tiles: [TILE.diamond, TILE.diamond, TILE.diamond], solid: true, opaque: true },
   [TNT]: { id: TNT, name: 'TNT', tiles: [TILE.tntTop, TILE.tntSide, TILE.tntTop], solid: true, opaque: true },
   [BEDROCK]: { id: BEDROCK, name: 'Bedrock', tiles: [TILE.bedrock, TILE.bedrock, TILE.bedrock], solid: true, opaque: true },
+  [FOAM_CAN]: { id: FOAM_CAN, name: 'Spray Foam', tiles: [TILE.foamCanTop, TILE.foamCanSide, TILE.foamCanTop], solid: true, opaque: true },
+  [FOAM]: { id: FOAM, name: 'Foam', tiles: [TILE.foam, TILE.foam, TILE.foam], solid: true, opaque: true },
 };
 
 // Hotbar order (block ids). Water excluded from placement.
-export const HOTBAR: number[] = [GRASS, DIRT, STONE, SAND, WOOD, LEAVES, BRICK, GLASS, TNT];
+export const HOTBAR: number[] = [GRASS, DIRT, STONE, SAND, WOOD, LEAVES, BRICK, GLASS, TNT, FOAM_CAN];
 
 export function isSolid(id: number): boolean {
   return id !== AIR && id !== WATER;

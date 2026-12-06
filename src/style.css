@@ -208,6 +208,20 @@ canvas { display: block; }
 }
 .controls-grid b { color: #ffd83d; }
 
+/* ---------- Cheat menu ---------- */
+.cheat-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  margin: 16px 0;
+  text-align: left;
+  color: #b8c4dd;
+  font-size: 13px;
+}
+.cheat-row span { color: #ffd83d; font-weight: bold; }
+.cheat-row input { grid-column: 1 / -1; width: 100%; accent-color: #ffd83d; }
+.panel.hidden { display: none; }
+
 #save-msg { color: #7fe07f; font-size: 12px; min-height: 16px; margin-top: 6px; }
 
 .loader-bar {
