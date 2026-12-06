@@ -470,6 +470,12 @@ export class World {
 
   /** Voxel DDA raycast. Returns hit block + face normal. */
   raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): RayHit | null {
+    return this.raycastAll(origin, dir, maxDist, 1)[0] ?? null;
+  }
+
+  /** Voxel DDA walk collecting every solid block along the ray (up to `limit`), nearest first. */
+  raycastAll(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, limit = Infinity): RayHit[] {
+    const hits: RayHit[] = [];
     let x = Math.floor(origin.x), y = Math.floor(origin.y), z = Math.floor(origin.z);
     const stepX = Math.sign(dir.x), stepY = Math.sign(dir.y), stepZ = Math.sign(dir.z);
     const tDeltaX = stepX !== 0 ? Math.abs(1 / dir.x) : Infinity;
@@ -484,7 +490,8 @@ export class World {
     while (t <= maxDist) {
       const id = this.getBlock(x, y, z);
       if (id !== AIR && id !== WATER) {
-        return { x, y, z, nx, ny, nz };
+        hits.push({ x, y, z, nx, ny, nz });
+        if (hits.length >= limit) return hits;
       }
       if (tMaxX < tMaxY && tMaxX < tMaxZ) {
         x += stepX; t = tMaxX; tMaxX += tDeltaX; nx = -stepX; ny = 0; nz = 0;
@@ -493,9 +500,9 @@ export class World {
       } else {
         z += stepZ; t = tMaxZ; tMaxZ += tDeltaZ; nx = 0; ny = 0; nz = -stepZ;
       }
-      if (y < -1 || y > WORLD_HEIGHT + 2) return null;
+      if (y < -1 || y > WORLD_HEIGHT + 2) break;
     }
-    return null;
+    return hits;
   }
 
   serializeEdits(): number[][] {

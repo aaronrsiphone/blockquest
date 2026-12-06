@@ -11,6 +11,8 @@ export const CHEAT_DEFAULTS = {
   flatHeight: 32, // surface block y of a flattened world
   flatBlock: DIRT, // surface material of a flattened world
   laser: false,
+  laserPierce: false, // true: one shot vaporizes every block along the beam to the map edge
+  rapidFire: true, // hold the button to keep firing
 };
 
 export const CHEAT_LIMITS = {
@@ -35,10 +37,14 @@ export class Cheats {
   flatHeight = CHEAT_DEFAULTS.flatHeight;
   flatBlock: number = CHEAT_DEFAULTS.flatBlock;
   laser = CHEAT_DEFAULTS.laser;
+  laserPierce = CHEAT_DEFAULTS.laserPierce;
+  rapidFire = CHEAT_DEFAULTS.rapidFire;
 
   private inputs = {} as Record<NumericKey, HTMLInputElement>;
   private readouts = {} as Record<NumericKey, HTMLElement>;
   private laserBox!: HTMLInputElement;
+  private pierceSelect!: HTMLSelectElement;
+  private rapidBox!: HTMLInputElement;
   private blockSelect!: HTMLSelectElement;
 
   constructor() {
@@ -50,6 +56,8 @@ export class Cheats {
       }
       if (FLAT_BLOCKS.includes(saved.flatBlock)) this.flatBlock = saved.flatBlock;
       this.laser = saved.laser === true;
+      this.laserPierce = saved.laserPierce === true;
+      this.rapidFire = saved.rapidFire !== false;
     } catch {
       /* ignore bad saved data */
     }
@@ -95,6 +103,17 @@ export class Cheats {
       handlers.onChange();
     });
 
+    this.pierceSelect = document.getElementById('cheat-laserMode') as HTMLSelectElement;
+    this.pierceSelect.addEventListener('change', () => {
+      this.laserPierce = this.pierceSelect.value === 'pierce';
+      this.persist();
+    });
+    this.rapidBox = document.getElementById('cheat-rapid') as HTMLInputElement;
+    this.rapidBox.addEventListener('change', () => {
+      this.rapidFire = this.rapidBox.checked;
+      this.persist();
+    });
+
     document.getElementById('cheat-flatten-btn')!.addEventListener('click', () => {
       handlers.onClick();
       handlers.onFlatten();
@@ -119,6 +138,8 @@ export class Cheats {
     if (this.readouts.flatHeight) this.readouts.flatHeight.textContent = `${this.flatHeight} blocks high`;
     if (this.blockSelect) this.blockSelect.value = String(this.flatBlock);
     if (this.laserBox) this.laserBox.checked = this.laser;
+    if (this.pierceSelect) this.pierceSelect.value = this.laserPierce ? 'pierce' : 'first';
+    if (this.rapidBox) this.rapidBox.checked = this.rapidFire;
   }
 
   private persist() {
@@ -130,6 +151,8 @@ export class Cheats {
         flatHeight: this.flatHeight,
         flatBlock: this.flatBlock,
         laser: this.laser,
+        laserPierce: this.laserPierce,
+        rapidFire: this.rapidFire,
       })
     );
   }

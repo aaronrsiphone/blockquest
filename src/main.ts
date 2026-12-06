@@ -194,7 +194,7 @@ class Game {
   private setupLaser() {
     // A thin red rod from just beside the camera to the block under the crosshair.
     this.laserBeam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.03, 1, 6, 1, true),
+      new THREE.CylinderGeometry(0.008, 0.008, 1, 6, 1, true),
       new THREE.MeshBasicMaterial({ color: 0xff1a1a, transparent: true, opacity: 0.9, fog: false, depthWrite: false })
     );
     this.laserBeam.visible = false;
@@ -330,7 +330,7 @@ class Game {
       if (!this.controls.isLocked) return;
       if (e.button === 0) {
         if (this.cheats.laser) {
-          this.laserHeld = true;
+          this.laserHeld = this.cheats.rapidFire;
           this.fireLaser();
           this.laserCd = LASER_REPEAT;
         } else {
@@ -494,34 +494,32 @@ class Game {
 
   // ---------------- laser (cheat) ----------------
 
-  /** Block under the crosshair at any distance. */
-  private laserTarget() {
-    const dir = new THREE.Vector3();
-    this.camera.getWorldDirection(dir);
-    return this.world.raycast(this.camera.position, dir, LASER_RANGE);
-  }
-
   private fireLaser() {
     this.ui.flashCrosshair();
     this.sfx.laser();
-    const hit = this.laserTarget();
-    if (!hit) return;
-    const id = this.world.getBlock(hit.x, hit.y, hit.z);
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const limit = this.cheats.laserPierce ? Infinity : 1;
+    const hits = this.world.raycastAll(this.camera.position, dir, LASER_RANGE, limit);
+    for (const hit of hits) this.vaporize(hit.x, hit.y, hit.z);
+  }
+
+  private vaporize(x: number, y: number, z: number) {
+    const id = this.world.getBlock(x, y, z);
     if (id === AIR) return;
     if (id === TNT) {
-      this.igniteTnt(hit.x, hit.y, hit.z);
+      this.igniteTnt(x, y, z);
       return;
     }
     if (id === FOAM_CAN) {
-      this.triggerFoam(hit.x, hit.y, hit.z);
+      this.triggerFoam(x, y, z);
       return;
     }
     // Vaporize: everything goes, bedrock included.
-    this.world.setBlock(hit.x, hit.y, hit.z, AIR);
-    const def = BLOCKS[id];
-    const color = this.world.textures.tileColors[def.tiles[1]];
-    this.particles.burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, color, 12, 4);
-    this.particles.burst(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, '#ff2222', 8, 3);
+    this.world.setBlock(x, y, z, AIR);
+    const color = this.world.textures.tileColors[BLOCKS[id].tiles[1]];
+    this.particles.burst(x + 0.5, y + 0.5, z + 0.5, color, 12, 4);
+    this.particles.burst(x + 0.5, y + 0.5, z + 0.5, '#ff2222', 8, 3);
   }
 
   /** Keep the beam drawn from the camera to the block under the crosshair; auto-fire while held. */
@@ -536,10 +534,8 @@ class Game {
     this.camera.getWorldDirection(dir);
     // Start beside the eye so the beam reads as a line converging on the crosshair.
     const origin = this.camera.position.clone().add(new THREE.Vector3(0.24, -0.22, -0.3).applyQuaternion(this.camera.quaternion));
-    const hit = this.laserTarget();
-    const end = hit
-      ? new THREE.Vector3(hit.x + 0.5 + hit.nx * 0.5, hit.y + 0.5 + hit.ny * 0.5, hit.z + 0.5 + hit.nz * 0.5)
-      : origin.clone().addScaledVector(dir, 240);
+    // Fixed aim: always a set distance down the crosshair line, independent of what it hits.
+    const end = this.camera.position.clone().addScaledVector(dir, 240);
     const seg = end.clone().sub(origin);
     this.laserBeam.position.copy(origin).addScaledVector(seg, 0.5);
     this.laserBeam.scale.set(1, Math.max(0.01, seg.length()), 1);
