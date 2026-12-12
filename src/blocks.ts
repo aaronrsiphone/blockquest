@@ -16,6 +16,7 @@ export const TNT = 12;
 export const BEDROCK = 13;
 export const FOAM_CAN = 14; // spray foam canister: click to expand
 export const FOAM = 15; // expanded, hardened spray foam
+export const TUFF = 16; // volcanic tuff: the stone buried figures are carved from
 
 // Tile indices in the atlas (8 columns).
 export const TILE = {
@@ -37,6 +38,7 @@ export const TILE = {
   foam: 15,
   foamCanSide: 16,
   foamCanTop: 17,
+  tuff: 18,
 };
 
 export interface BlockDef {
@@ -64,6 +66,7 @@ export const BLOCKS: Record<number, BlockDef> = {
   [BEDROCK]: { id: BEDROCK, name: 'Bedrock', tiles: [TILE.bedrock, TILE.bedrock, TILE.bedrock], solid: true, opaque: true },
   [FOAM_CAN]: { id: FOAM_CAN, name: 'Spray Foam', tiles: [TILE.foamCanTop, TILE.foamCanSide, TILE.foamCanTop], solid: true, opaque: true },
   [FOAM]: { id: FOAM, name: 'Foam', tiles: [TILE.foam, TILE.foam, TILE.foam], solid: true, opaque: true },
+  [TUFF]: { id: TUFF, name: 'Tuff', tiles: [TILE.tuff, TILE.tuff, TILE.tuff], solid: true, opaque: true },
 };
 
 // Hotbar order (block ids). Water excluded from placement.
