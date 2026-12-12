@@ -172,6 +172,15 @@ const painters: Record<number, Painter> = {
     ctx.fillStyle = '#e8d27a';
     ctx.fillRect(7, 7, 2, 2);
   },
+  [TILE.tuff]: (ctx, rng) => {
+    // compacted volcanic ash: warm grey-brown with dark pores and pale lapilli
+    speckle(ctx, rng, '#9a8b78', 12);
+    for (let i = 0; i < 16; i++) {
+      const x = Math.floor(rng() * 16), y = Math.floor(rng() * 16);
+      ctx.fillStyle = rng() < 0.6 ? '#6e6152' : '#b8a993';
+      ctx.fillRect(x, y, 1, 1);
+    }
+  },
   [TILE.bedrock]: (ctx, rng) => {
     for (let y = 0; y < TILE_PX; y++)
       for (let x = 0; x < TILE_PX; x++) {
@@ -204,7 +213,7 @@ export function buildTextures(): TextureSet {
     const painter = painters[t];
     const rng = makeRng(1234 + t * 777);
     if (painter) painter(ctx, rng);
-    else speckle(ctx, rng, '#ff00ff', 0);
+    else speckle(ctx, rng, '#7a7a7a', 0); // unused slot: neutral, so edge bleed from neighbors isn't loud
     const tx = (t % ATLAS_COLS) * TILE_PX;
     const ty = Math.floor(t / ATLAS_COLS) * TILE_PX;
     actx.drawImage(c, tx, ty);

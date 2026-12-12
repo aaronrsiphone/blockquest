@@ -14,6 +14,8 @@ import { AIR, WATER, TNT, BEDROCK, FOAM_CAN, FOAM, BLOCKS, HOTBAR } from './bloc
 
 import { Cheats } from './cheats';
 import type { FlatBase } from './world';
+import { turn, planBurial, facingAfter } from './figures';
+import type { Burial } from './figures';
 
 // Spray foam: how fast it expands. How much it fills comes from the cheat menu
 // (default radius ≈ 2.5, i.e. 64 block units).
@@ -24,7 +26,7 @@ const FOAM_PUSH_INTERVAL = 0.08; // min seconds between shoves when the player b
 const LASER_RANGE = 400; // the laser reaches across the whole world
 const LASER_REPEAT = 0.18; // seconds between shots while the button is held
 const LASER_UP = new THREE.Vector3(0, 1, 0);
-import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT } from './worldgen';
+import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT, moai } from './worldgen';
 
 const SAVE_KEY = 'blockquest_save_v1';
 const DAY_LENGTH = 180; // seconds per full day
@@ -35,6 +37,7 @@ interface SaveData {
   player: [number, number, number];
   time: number;
   flat?: FlatBase | null; // world was flattened by the cheat menu
+  buried?: Burial[]; // where figures are buried (their blocks are in the seed or the edits)
 }
 
 class Game {
@@ -218,6 +221,7 @@ class Game {
 
     const tex = buildTextures();
     this.world = new World(seed, tex, saved?.edits, saved?.flat ?? null);
+    if (saved?.buried) this.world.buried = saved.buried;
     this.scene.add(this.world.group);
     this.setupClouds(tex.clouds);
 
@@ -258,6 +262,7 @@ class Game {
       player: [this.player.pos.x, this.player.pos.y, this.player.pos.z],
       time: this.dayTime,
       flat: this.world.flat,
+      buried: this.world.buried,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -438,6 +443,8 @@ class Game {
       onClick: () => this.sfx.click(),
       onFlatten: () => this.flattenTerrain(),
       onChange: () => this.ui.setLaser(this.cheats.laser),
+      onBuryMoai: () => this.buryMoaiHere(),
+      onGotoMoai: () => this.gotoMoai(),
     });
     this.ui.setLaser(this.cheats.laser);
     document.getElementById('cheats-btn')!.addEventListener('click', () => {
@@ -456,6 +463,7 @@ class Game {
   private showCheats(show: boolean) {
     document.getElementById('pause-panel')!.classList.toggle('hidden', show);
     document.getElementById('cheat-panel')!.classList.toggle('hidden', !show);
+    if (show) this.showMoaiInfo();
   }
 
   private showPause(show: boolean, resumeLabel?: string) {
@@ -490,6 +498,60 @@ class Game {
     this.camera.position.set(x, y + 1.62, z);
     this.outline.visible = false;
     this.sfx.flatten();
+  }
+
+  // ---------------- buried moai (cheat) ----------------
+
+  private showMoaiInfo(msg?: string) {
+    const el = document.getElementById('cheat-moai-info')!;
+    const b = this.world?.buried.at(-1);
+    const where = b
+      ? `${this.world.buried.length > 1 ? `${this.world.buried.length} buried, latest` : 'One buried'}: ` +
+        `${b.sy} blocks tall at x ${b.x + (b.sx >> 1)}, z ${b.z + (b.sz >> 1)}, crown at y ${b.y + b.sy - 1}.`
+      : 'No moai is buried in this world.';
+    el.textContent = msg ? `${msg} ${where}` : where;
+    (document.getElementById('cheat-moai-goto-btn') as HTMLButtonElement).disabled = !b;
+  }
+
+  /** Bury a standing moai centered under the player, as big as the slider allows and the ground covers. */
+  buryMoaiHere() {
+    if (!this.world || !this.player) return;
+    const w = this.world;
+    const px = Math.floor(this.player.pos.x), pz = Math.floor(this.player.pos.z);
+    // face the way the player is looking (quarter turns of a +z-facing figure)
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const ang = Math.atan2(dir.x, dir.z); // 0 = +z
+    const turns = (4 - Math.round(ang / (Math.PI / 2))) % 4; // facingAfter(turns) ≈ look direction
+    for (let size = this.cheats.moaiSize; size >= 8; size--) {
+      const fig = turn(moai(size), turns);
+      const b = planBurial(fig, (x, z) => w.groundAt(x, z), WORLD_SIZE, {
+        cover: 3,
+        margin: 1,
+        candidates: [[px - (fig.sx >> 1), pz - (fig.sz >> 1)]],
+      });
+      if (!b) continue;
+      b.facing = facingAfter(turns);
+      w.buryFigure(fig, b);
+      this.sfx.flatten();
+      this.showMoaiInfo(size < this.cheats.moaiSize ? `Ground too shallow here, so it was made ${size} blocks tall.` : 'Buried!');
+      return;
+    }
+    this.showMoaiInfo('The ground here is too thin to hide even a small moai.');
+  }
+
+  /** Teleport onto the ground right above the most recently buried moai. */
+  gotoMoai() {
+    const b = this.world?.buried.at(-1);
+    if (!b || !this.player) return;
+    const x = b.x + (b.sx >> 1), z = b.z + (b.sz >> 1);
+    let y = this.world.groundAt(x, z) + 1;
+    while (y < WORLD_HEIGHT - 2 && (this.world.getBlock(x, y, z) !== AIR || this.world.getBlock(x, y + 1, z) !== AIR)) y++;
+    const p = this.player.pos;
+    p.set(x + 0.5, y + 0.01, z + 0.5);
+    this.player.vel.set(0, 0, 0);
+    this.camera.position.set(p.x, p.y + 1.62, p.z);
+    this.showMoaiInfo('You are standing over it — dig straight down.');
   }
 
   // ---------------- laser (cheat) ----------------

@@ -1,13 +1,28 @@
 // Terrain generation: heights, caves, ores, trees.
 import { fbm2, noise3, rand3, noise2 } from './noise';
-import { AIR, GRASS, DIRT, STONE, SAND, WOOD, LEAVES, WATER, COAL, DIAMOND, BEDROCK } from './blocks';
+import { loadFigure, turn, planBurial, buryFigure, facingAfter } from './figures';
+import type { Burial, Figure } from './figures';
+import MOAI from './models/moai';
+import { AIR, GRASS, DIRT, STONE, SAND, WOOD, LEAVES, WATER, COAL, DIAMOND, BEDROCK, TUFF } from './blocks';
 
 export const WORLD_SIZE = 128;
 export const WORLD_HEIGHT = 64;
 export const WATER_LEVEL = 24;
 
+/** Heights (blocks) tried for the buried moai, biggest first. */
+export const MOAI_HEIGHTS = [48, 44, 40, 36, 32, 28, 24, 20, 16];
+const moaiCache = new Map<number, Figure>();
+/** The moai, upright and facing +z, `height` blocks tall, carved from tuff. */
+export function moai(height: number): Figure {
+  let f = moaiCache.get(height);
+  if (!f) moaiCache.set(height, (f = loadFigure(MOAI, height, TUFF)));
+  return f;
+}
+
 export class WorldGenerator {
   seed: number;
+  /** Where generate() buried the moai (null if it found no spot). */
+  buried: Burial | null = null;
 
   constructor(seed: number) {
     this.seed = seed;
@@ -68,6 +83,25 @@ export class WorldGenerator {
           world.setBlockRaw(x, y, z, WATER);
           world.setWaterSourceRaw(x, y, z);
         }
+      }
+    }
+
+    // A moai standing upright, buried whole: the biggest one the ground can
+    // cover (crown 3 blocks down), under the most level ground that fits it.
+    {
+      const turns = Math.floor(rand3(7, 7, 7, s + 5150) * 4);
+      for (const size of MOAI_HEIGHTS) {
+        const fig = turn(moai(size), turns);
+        const b = planBurial(fig, (x, z) => heights[x * WORLD_SIZE + z], WORLD_SIZE, {
+          cover: 3,
+          margin: 3,
+          accept: (x, z) => heights[x * WORLD_SIZE + z] > WATER_LEVEL + 1,
+        });
+        if (!b) continue;
+        b.facing = facingAfter(turns);
+        buryFigure(fig, b, (x, y, z, id) => world.setBlockRaw(x, y, z, id));
+        this.buried = b;
+        break;
       }
     }
 

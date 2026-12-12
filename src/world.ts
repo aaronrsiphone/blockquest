@@ -1,9 +1,11 @@
 // Chunked world storage, greedy-ish face meshing with vertex AO, DDA raycasting.
 import * as THREE from 'three';
-import { AIR, WATER, GLASS, BLOCKS, DIRT, GRASS, BEDROCK, isOpaque, isSolid } from './blocks';
+import { AIR, WATER, GLASS, BLOCKS, DIRT, GRASS, BEDROCK, WOOD, LEAVES, isOpaque, isSolid } from './blocks';
 import { WORLD_SIZE, WORLD_HEIGHT, WorldGenerator } from './worldgen';
 import { ATLAS_COLS, ATLAS_ROWS } from './textures';
 import type { TextureSet } from './textures';
+import { buryFigure } from './figures';
+import type { Burial, Figure } from './figures';
 
 const CHUNK = 16;
 const CHUNKS_X = WORLD_SIZE / CHUNK;
@@ -71,6 +73,8 @@ export class World {
   edits = new Map<number, [number, number]>(); // index -> [blockId, waterLevel]
   /** Set when the terrain has been flattened; edits are stored relative to this base. */
   flat: FlatBase | null = null;
+  /** Figures known to be buried in this world (from worldgen or the cheat menu). */
+  buried: Burial[] = [];
   textures: TextureSet;
   materials: { solid: THREE.Material; glass: THREE.Material; water: THREE.Material };
   private queue: number[] = [];
@@ -115,6 +119,7 @@ export class World {
       this.fillFlat();
     } else {
       gen.generate(this);
+      if (gen.buried) this.buried.push(gen.buried);
     }
     // apply saved edits
     for (const [k, [id, lvl]] of this.edits) {
@@ -207,9 +212,45 @@ export class World {
     }
   }
 
+  /** y of the topmost ground block of a column (trees, water and glass don't count), 0 if none. */
+  groundAt(x: number, z: number): number {
+    if (x < 0 || z < 0 || x >= WORLD_SIZE || z >= WORLD_SIZE) return 0;
+    const base = (x * WORLD_SIZE + z) * WORLD_HEIGHT;
+    for (let y = WORLD_HEIGHT - 1; y > 0; y--) {
+      const id = this.data[base + y];
+      if (id !== AIR && id !== WATER && id !== WOOD && id !== LEAVES && BLOCKS[id]?.opaque) return y;
+    }
+    return 0;
+  }
+
+  /**
+   * Write a figure into the world as recorded edits (so it is saved) in one
+   * pass: affected chunks are rebuilt now instead of block by block.
+   */
+  buryFigure(f: Figure, b: Burial): number {
+    const chunks = new Set<number>();
+    const n = buryFigure(f, b, (x, y, z, id) => {
+      if (!this.inBounds(x, y, z) || y === 0) return;
+      const i = this.idx(x, y, z);
+      if (this.data[i] === WATER) for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
+      this.data[i] = id;
+      this.waterLevel[i] = 0;
+      if (this.flat && id === this.flatBlockAt(y)) this.edits.delete(i);
+      else this.edits.set(i, [id, 0]);
+      const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+      for (const [ox, oz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]])
+        if (cx + ox >= 0 && cx + ox < CHUNKS_X && cz + oz >= 0 && cz + oz < CHUNKS_Z) chunks.add((cx + ox) * CHUNKS_Z + cz + oz);
+    });
+    for (const key of chunks) this.buildChunk(Math.floor(key / CHUNKS_Z), key % CHUNKS_Z);
+    this.queue = this.queue.filter((k) => !chunks.has(k));
+    this.buried.push(b);
+    return n;
+  }
+
   /** Replace every hill, tree, lake and cave with a level field. Erases all edits. */
   applyFlat(height: number, block: number) {
     this.flat = { height, block };
+    this.buried = [];
     this.fillFlat();
     this.edits.clear();
     this.waterQueue.clear();

@@ -1,5 +1,5 @@
 // Cheat menu settings: TNT blast radius, spray-foam radius, terrain
-// flattening (height + surface material) and the laser. Saved in localStorage.
+// flattening (height + surface material), buried moai size and the laser. Saved in localStorage.
 import { BLOCKS, DIRT, GRASS, SAND, STONE } from './blocks';
 import { WORLD_HEIGHT } from './worldgen';
 
@@ -10,6 +10,7 @@ export const CHEAT_DEFAULTS = {
   foamRadius: 2.48, // ≈ 64 blocks
   flatHeight: 32, // surface block y of a flattened world
   flatBlock: DIRT, // surface material of a flattened world
+  moaiSize: 40, // height in blocks of a moai buried from the cheat menu
   laser: false,
   laserPierce: false, // true: one shot vaporizes every block along the beam to the map edge
   rapidFire: true, // hold the button to keep firing
@@ -19,6 +20,7 @@ export const CHEAT_LIMITS = {
   tntRadius: { min: 1, max: 15, step: 0.1 },
   foamRadius: { min: 0.6, max: 10, step: 0.1 },
   flatHeight: { min: 0, max: WORLD_HEIGHT - 1, step: 1 },
+  moaiSize: { min: 8, max: WORLD_HEIGHT - 5, step: 1 },
 };
 
 /** Blocks a flattened field can be made of. */
@@ -36,6 +38,7 @@ export class Cheats {
   foamRadius = CHEAT_DEFAULTS.foamRadius;
   flatHeight = CHEAT_DEFAULTS.flatHeight;
   flatBlock: number = CHEAT_DEFAULTS.flatBlock;
+  moaiSize = CHEAT_DEFAULTS.moaiSize;
   laser = CHEAT_DEFAULTS.laser;
   laserPierce = CHEAT_DEFAULTS.laserPierce;
   rapidFire = CHEAT_DEFAULTS.rapidFire;
@@ -68,7 +71,7 @@ export class Cheats {
   }
 
   /** Wire up the sliders, checkboxes and buttons in #cheat-panel. */
-  bind(handlers: { onClick: () => void; onFlatten: () => void; onChange: () => void }) {
+  bind(handlers: { onClick: () => void; onFlatten: () => void; onChange: () => void; onBuryMoai: () => void; onGotoMoai: () => void }) {
     for (const k of Object.keys(CHEAT_LIMITS) as NumericKey[]) {
       const input = document.getElementById(`cheat-${k}`) as HTMLInputElement;
       const lim = CHEAT_LIMITS[k];
@@ -118,6 +121,14 @@ export class Cheats {
       handlers.onClick();
       handlers.onFlatten();
     });
+    document.getElementById('cheat-moai-bury-btn')!.addEventListener('click', () => {
+      handlers.onClick();
+      handlers.onBuryMoai();
+    });
+    document.getElementById('cheat-moai-goto-btn')!.addEventListener('click', () => {
+      handlers.onClick();
+      handlers.onGotoMoai();
+    });
     document.getElementById('cheat-reset-btn')!.addEventListener('click', () => {
       handlers.onClick();
       Object.assign(this, CHEAT_DEFAULTS);
@@ -136,6 +147,7 @@ export class Cheats {
     if (this.readouts.foamRadius)
       this.readouts.foamRadius.textContent = `${this.foamRadius.toFixed(1)} (${this.foamVolume} blocks)`;
     if (this.readouts.flatHeight) this.readouts.flatHeight.textContent = `${this.flatHeight} blocks high`;
+    if (this.readouts.moaiSize) this.readouts.moaiSize.textContent = `${this.moaiSize} blocks`;
     if (this.blockSelect) this.blockSelect.value = String(this.flatBlock);
     if (this.laserBox) this.laserBox.checked = this.laser;
     if (this.pierceSelect) this.pierceSelect.value = this.laserPierce ? 'pierce' : 'first';
@@ -150,6 +162,7 @@ export class Cheats {
         foamRadius: this.foamRadius,
         flatHeight: this.flatHeight,
         flatBlock: this.flatBlock,
+        moaiSize: this.moaiSize,
         laser: this.laser,
         laserPierce: this.laserPierce,
         rapidFire: this.rapidFire,
