@@ -205,6 +205,34 @@ check('mouse click fires the laser', held.held && held.after === 0, JSON.stringi
 check('holding the button keeps firing', drilled.depth[0] === 0 && drilled.depth[1] === 0, JSON.stringify(drilled.depth));
 check('release stops firing', drilled.held === false);
 
+// bedrock floor is laser-proof: straight down, first-block and pierce modes
+const floor = await page.evaluate(({ AIR, BEDROCK }) => {
+  const g = window.game, w = g.world;
+  const at = (x, z) => {
+    g.camera.position.set(x + 0.5, 30, z + 0.5);
+    g.camera.lookAt(x + 0.5, 0, z + 0.5);
+    g.camera.updateMatrixWorld();
+  };
+  const x = 40, z = 90;
+  // dig a shaft down to y=1 so the next shot of a first-block laser would hit the floor
+  for (let y = 1; y <= 20; y++) w.setBlock(x, y, z, AIR);
+  at(x, z);
+  g.cheats.laserPierce = false;
+  g.fireLaser();
+  const single = w.getBlock(x, 0, z);
+  // pierce: everything down to the floor goes, the floor stays
+  g.cheats.laserPierce = true;
+  at(x + 3, z);
+  g.fireLaser();
+  let left = 0;
+  for (let y = 1; y <= 20; y++) if (w.getBlock(x + 3, y, z) !== AIR) left++;
+  const pierce = w.getBlock(x + 3, 0, z);
+  g.cheats.laserPierce = false;
+  return { single, pierce, left };
+}, { AIR: 0, BEDROCK: 13 });
+check('laser cannot cut the bedrock floor (first block)', floor.single === 13, JSON.stringify(floor));
+check('pierce laser stops at the bedrock floor', floor.pierce === 13 && floor.left === 0, JSON.stringify(floor));
+
 // laser off: crosshair white, beam hidden, left click breaks normally
 await openCheats();
 await page.uncheck('#cheat-laser');

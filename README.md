@@ -70,7 +70,7 @@ Open with **C** (or *Cheats* on the pause menu). Settings are remembered.
   the ground isn't deep enough it is made as big as still fits.
 - **Red laser:** the crosshair turns red and a red beam runs from you to
   whatever is under the crosshair, at any distance. Click (or hold) to
-  vaporize that block — bedrock included — or to set off TNT and spray foam
+  vaporize that block — anything but the bedrock floor, which stops the beam — or to set off TNT and spray foam
   cans from far away. A red dot flashes in the center of the crosshair on
   every shot.
 

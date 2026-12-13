@@ -563,7 +563,11 @@ class Game {
     this.camera.getWorldDirection(dir);
     const limit = this.cheats.laserPierce ? Infinity : 1;
     const hits = this.world.raycastAll(this.camera.position, dir, LASER_RANGE, limit);
-    for (const hit of hits) this.vaporize(hit.x, hit.y, hit.z);
+    for (const hit of hits) {
+      // the bedrock floor is laser-proof (like it is TNT-proof): it stops the beam
+      if (hit.y === 0 || this.world.getBlock(hit.x, hit.y, hit.z) === BEDROCK) break;
+      this.vaporize(hit.x, hit.y, hit.z);
+    }
   }
 
   private vaporize(x: number, y: number, z: number) {
