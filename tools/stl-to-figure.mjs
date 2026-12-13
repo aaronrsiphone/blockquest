@@ -72,16 +72,23 @@ for (let i = 0; i < tris.length; i++) {
   mx[i % 3] = Math.max(mx[i % 3], tris[i]);
 }
 const s = height / (mx[1] - mn[1]);
-const sx = Math.ceil((mx[0] - mn[0]) * s) + 1;
+// Center the mesh in x and z so its middle lands exactly on the grid's middle:
+// a left/right symmetric statue then maps cell centers onto mirrored cell
+// centers. (Pinning it to one edge put the mirror plane off the grid, so the
+// two halves were sampled at different offsets and came out lopsided.)
+const sx = Math.ceil((mx[0] - mn[0]) * s - 1e-9);
 const sy = height;
-const sz = Math.ceil((mx[2] - mn[2]) * s) + 1;
+const sz = Math.ceil((mx[2] - mn[2]) * s - 1e-9);
+const ox = sx / 2 - ((mn[0] + mx[0]) / 2) * s; // grid coord = mesh coord * s + o
+const oz = sz / 2 - ((mn[2] + mx[2]) / 2) * s;
+const oy = -mn[1] * s;
 const cells = new Uint8Array(sx * sy * sz);
 const at = (x, y, z) => (x * sz + z) * sy + y;
 
 // ---- ray-cast fill along x
 const hits = Array.from({ length: sy * sz }, () => []);
 for (let t = 0; t < tris.length; t += 9) {
-  const P = [0, 3, 6].map((o) => [(tris[t + o] - mn[0]) * s, (tris[t + o + 1] - mn[1]) * s, (tris[t + o + 2] - mn[2]) * s]);
+  const P = [0, 3, 6].map((o) => [tris[t + o] * s + ox, tris[t + o + 1] * s + oy, tris[t + o + 2] * s + oz]);
   const [a, b, c] = P;
   const d = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
   if (Math.abs(d) < 1e-12) continue;
@@ -103,7 +110,9 @@ for (let y = 0; y < sy; y++)
     const h = hits[y * sz + z].sort((p, q) => p - q);
     if (h.length % 2) odd++;
     for (let k = 0; k + 1 < h.length; k += 2)
-      for (let x = Math.max(0, Math.round(h[k])); x < Math.min(sx, Math.round(h[k + 1])); x++) cells[at(x, y, z)] = 1;
+      // solid where the cell center lies strictly between the crossings (no
+      // round-half-up, which would favor one side on exact ties)
+      for (let x = Math.max(0, Math.floor(h[k] - 0.5) + 1); x < Math.min(sx, Math.ceil(h[k + 1] - 0.5)); x++) cells[at(x, y, z)] = 1;
   }
 
 // ---- fill enclosed pockets (flood the outside from the box border)

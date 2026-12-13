@@ -287,3 +287,46 @@ canvas { display: block; }
   animation: slide 1s ease-in-out infinite alternate;
 }
 @keyframes slide { from { margin-left: 0; } to { margin-left: 60%; } }
+
+/* ---------------- Dig Site mode ---------------- */
+#dig-bar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px;
+  padding: 4px; background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.25); z-index: 20; }
+.dig-slot { width: 64px; height: 64px; position: relative; background: rgba(40,40,40,.65);
+  border: 2px solid rgba(255,255,255,.15); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.dig-slot canvas { width: 42px; height: 42px; image-rendering: pixelated; margin-top: -8px; }
+.dig-slot.selected { border-color: #ffd83d; box-shadow: 0 0 0 2px #000 inset; background: rgba(80,70,30,.7); }
+.dig-slot .num { position: absolute; top: 1px; left: 4px; font: bold 10px monospace; color: #ddd; }
+.dig-slot .val { position: absolute; bottom: 2px; left: 0; right: 0; text-align: center; font: bold 10px monospace;
+  color: #ffd83d; text-shadow: 1px 1px 0 #000; white-space: nowrap; }
+#dig-name { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); font: bold 13px monospace; color: #fff;
+  text-shadow: 2px 2px 0 #000; z-index: 20; letter-spacing: 1px; pointer-events: none; }
+#dig-card { position: fixed; bottom: 26px; right: 10px; width: 300px; z-index: 20; pointer-events: none;
+  background: rgba(12,14,22,.82); border: 2px solid #ffd83d; padding: 10px 14px; font: 12px monospace; color: #cfd6e6; }
+#dig-card h3 { margin: 0 0 8px; font: bold 13px monospace; color: #ffd83d; letter-spacing: 1px; }
+#dig-card .row { display: flex; justify-content: space-between; margin: 5px 0; }
+#dig-card .row b { color: #fff; }
+#dig-card .track { height: 8px; background: #2a2f3d; margin: 3px 0 8px; position: relative; }
+#dig-card .fill { position: absolute; left: 0; top: 0; bottom: 0; background: #e33; }
+#dig-card .knob { position: absolute; top: -4px; width: 6px; height: 16px; background: #fff; border: 1px solid #000; }
+#dig-card .seg { display: flex; gap: 4px; margin: 4px 0 8px; }
+#dig-card .seg span { flex: 1; text-align: center; padding: 3px 0; background: #2a2f3d; color: #8892a8; }
+#dig-card .seg span.on { background: #e33; color: #fff; font-weight: bold; }
+#dig-card .keys { color: #7f8ca6; font-size: 11px; margin-top: 6px; }
+#dig-rf { position: fixed; left: 8px; bottom: 26px; z-index: 20; width: 300px; background: rgba(0,0,0,.6); pointer-events: none;
+  border-left: 3px solid #e33; padding: 7px 10px; font: 12px monospace; color: #cfd6e6; }
+#dig-rf .big { font: bold 22px monospace; color: #fff; }
+#dig-rf .unit { color: #aaa; font-size: 12px; }
+#dig-rf .ok { color: #6f6; }
+#dig-rf .no { color: #f66; }
+#dig-rf .lbl { color: #7f8ca6; display: inline-block; width: 76px; }
+#dig-rf .warn { color: #ffb340; margin-top: 4px; }
+#dig-rf .tape { color: #e8c33a; margin-top: 4px; }
+#dig-damage { position: fixed; top: 34px; right: 12px; z-index: 20; pointer-events: none; font: 12px monospace; color: #cfd6e6;
+  background: rgba(0,0,0,.5); padding: 4px 8px; border: 1px solid rgba(255,255,255,.2); }
+#dig-damage b { color: #fff; }
+#dig-damage.hurt { border-color: #ff6a4a; }
+#dig-damage.hurt b { color: #ff6a4a; }
+#dig-damage.flash { animation: dig-flash 0.6s; }
+@keyframes dig-flash { from { background: rgba(220,40,20,.9); } to { background: rgba(0,0,0,.5); } }
+.mode-row { display: flex; gap: 6px; justify-content: center; margin: 8px 0 4px; }
+.mode-row .btn.small.on { background: #ffd83d; color: #111; }

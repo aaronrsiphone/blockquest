@@ -10,7 +10,9 @@ import { Particles } from './particles';
 import { SoundFX } from './audio';
 import { UI } from './ui';
 import { DebugMonitor } from './debug';
-import { AIR, WATER, TNT, BEDROCK, FOAM_CAN, FOAM, BLOCKS, HOTBAR } from './blocks';
+import { AIR, WATER, TNT, BEDROCK, FOAM_CAN, FOAM, BLOCKS, HOTBAR, TUFF, BRICK } from './blocks';
+import { DigSettings, DigHud, TOOLS, BORE_WIDTHS } from './digsite';
+import type { Mode, RangeReading } from './digsite';
 
 import { Cheats } from './cheats';
 import type { FlatBase } from './world';
@@ -26,6 +28,9 @@ const FOAM_PUSH_INTERVAL = 0.08; // min seconds between shoves when the player b
 const LASER_RANGE = 400; // the laser reaches across the whole world
 const LASER_REPEAT = 0.18; // seconds between shots while the button is held
 const LASER_UP = new THREE.Vector3(0, 1, 0);
+const MODE_KEY = 'blockquest-mode';
+const FINDER_RANGE = 160; // range finder reach
+const BORE_PARTICLE_BURSTS = 40; // cap on particle bursts per bore shot
 import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT, moai } from './worldgen';
 
 const SAVE_KEY = 'blockquest_save_v1';
@@ -38,6 +43,7 @@ interface SaveData {
   time: number;
   flat?: FlatBase | null; // world was flattened by the cheat menu
   buried?: Burial[]; // where figures are buried (their blocks are in the seed or the edits)
+  statueLost?: number; // statue blocks destroyed so far
 }
 
 class Game {
@@ -85,6 +91,16 @@ class Game {
     seen: Set<string>;
   }[] = [];
   fovTarget = 75;
+  /** Sandbox (block hotbar) or Dig Site (tool palette). A play style, not part of the world. */
+  mode: Mode = localStorage.getItem(MODE_KEY) === 'dig' ? 'dig' : 'sandbox';
+  dig = new DigSettings();
+  digHud!: DigHud;
+  gen!: WorldGenerator; // natural terrain, for the range finder's "vs grade"
+  tapeA: THREE.Vector3 | null = null;
+  tapeB: THREE.Vector3 | null = null;
+  tapeLine!: THREE.Line;
+  private sandboxHint = '';
+  private hudOn = false;
 
   constructor() {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -112,6 +128,9 @@ class Game {
     (window as unknown as { THREE: typeof THREE }).THREE = THREE;
 
     this.ui.setSlotChangeListener(() => this.sfx.click());
+    this.digHud = new DigHud(tex.tileCanvasImage, this.dig, () => this.sfx.click());
+    this.sandboxHint = this.ui.hudHint.innerHTML;
+    this.setupTape();
 
     this.wireInput();
     this.wireScreens();
@@ -194,6 +213,46 @@ class Game {
     this.scene.add(this.outline);
   }
 
+  private setupTape() {
+    // yellow line between the two tape points, drawn over everything
+    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    this.tapeLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffd83d, depthTest: false, transparent: true, fog: false }));
+    this.tapeLine.renderOrder = 999;
+    this.tapeLine.frustumCulled = false;
+    this.tapeLine.visible = false;
+    this.scene.add(this.tapeLine);
+  }
+
+  private tapeText(): string | null {
+    if (!this.tapeA) return null;
+    if (!this.tapeB) return `📏 tape: A at ${this.tapeA.x - 0.5}, ${this.tapeA.y - 0.5}, ${this.tapeA.z - 0.5} · click B`;
+    const d = this.tapeB.clone().sub(this.tapeA);
+    return `📏 A→B ${d.length().toFixed(1)} m · Δx ${d.x} Δy ${d.y} Δz ${d.z}`;
+  }
+
+  private tapeClick() {
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const hit = this.world.raycastAll(this.camera.position, dir, FINDER_RANGE, 1)[0];
+    if (!hit) return;
+    const p = new THREE.Vector3(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+    if (!this.tapeA || this.tapeB) {
+      this.tapeA = p;
+      this.tapeB = null;
+      this.tapeLine.visible = false;
+    } else {
+      this.tapeB = p;
+      (this.tapeLine.geometry as THREE.BufferGeometry).setFromPoints([this.tapeA, this.tapeB]);
+      this.tapeLine.visible = true;
+    }
+    this.sfx.click();
+  }
+
+  private tapeClear() {
+    this.tapeA = this.tapeB = null;
+    this.tapeLine.visible = false;
+  }
+
   private setupLaser() {
     // A thin red rod from just beside the camera to the block under the crosshair.
     this.laserBeam = new THREE.Mesh(
@@ -225,8 +284,18 @@ class Game {
     this.scene.add(this.world.group);
     this.setupClouds(tex.clouds);
 
+    this.world.statueLost = saved?.statueLost ?? 0;
+    this.world.statueLocked = this.cheats.statueLocked;
+    this.world.onStatueLost = () => {
+      this.updateDamage();
+      this.digHud.flashDamage();
+    };
+    this.updateDamage();
+    this.tapeClear();
+
     this.player = new Player(this.world);
     const gen = new WorldGenerator(seed);
+    this.gen = gen;
     if (saved) {
       this.player.setSpawn(saved.player[0], saved.player[1], saved.player[2]);
       this.dayTime = saved.time ?? 0.32;
@@ -263,6 +332,7 @@ class Game {
       time: this.dayTime,
       flat: this.world.flat,
       buried: this.world.buried,
+      statueLost: this.world.statueLost,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -302,9 +372,12 @@ class Game {
       }
       if (e.code.startsWith('Digit')) {
         const n = parseInt(e.code.slice(5), 10);
-        if (n >= 1 && n <= 9) this.ui.selectSlot(n - 1);
+        if (this.mode === 'dig') {
+          if (n >= 1 && n <= TOOLS.length) this.digHud.select(n - 1);
+        } else if (n >= 1 && n <= 9) this.ui.selectSlot(n - 1);
         else if (n === 0 && HOTBAR.length >= 10) this.ui.selectSlot(9);
       }
+      if (this.mode === 'dig' && this.controls.isLocked) this.digKey(e);
     });
     document.addEventListener('keyup', (e) => {
       switch (e.code) {
@@ -324,15 +397,31 @@ class Game {
       }
     });
 
-    window.addEventListener('wheel', (e) => {
-      if (!this.controls.isLocked) return;
-      this.ui.selectSlot(this.ui.selected + (e.deltaY > 0 ? 1 : -1));
-    });
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.controls.isLocked) return;
+        const dir = e.deltaY > 0 ? -1 : 1; // wheel up = more
+        if (this.mode !== 'dig') {
+          this.ui.selectSlot(this.ui.selected - dir);
+          return;
+        }
+        e.preventDefault();
+        if (e.shiftKey || e.altKey) this.digDial(e.altKey ? 'alt' : 'shift', dir);
+        else this.digHud.select(this.digHud.selected - dir);
+      },
+      { passive: false },
+    );
 
     document.addEventListener('contextmenu', (e) => e.preventDefault());
 
     document.addEventListener('mousedown', (e) => {
       if (!this.controls.isLocked) return;
+      if (this.mode === 'dig') {
+        if (e.button === 0) this.digPrimary();
+        else if (e.button === 2) this.digSecondary();
+        return;
+      }
       if (e.button === 0) {
         if (this.cheats.laser) {
           this.laserHeld = this.cheats.rapidFire;
@@ -405,7 +494,7 @@ class Game {
       setTimeout(() => {
         this.newWorld(seed, saved ?? undefined);
         this.ui.loadingScreen.classList.add('hidden');
-        this.ui.showGameHud(true);
+        this.showHud(true);
         this.showPause(true, 'Enter World');
       }, 50);
     });
@@ -423,7 +512,7 @@ class Game {
       this.sfx.click();
       localStorage.removeItem(SAVE_KEY);
       this.showPause(false);
-      this.ui.showGameHud(false);
+      this.showHud(false);
       this.running = false;
       this.ui.startScreen.classList.remove('hidden');
       (document.getElementById('seed-input') as HTMLInputElement).value = '';
@@ -439,10 +528,21 @@ class Game {
       this.openCheatsOnUnlock = false;
     });
 
+    document.getElementById('mode-sandbox')!.addEventListener('click', () => { this.sfx.click(); this.setMode('sandbox'); });
+    document.getElementById('mode-dig')!.addEventListener('click', () => { this.sfx.click(); this.setMode('dig'); });
+    document.getElementById('mode-switch-btn')!.addEventListener('click', () => {
+      this.sfx.click();
+      this.setMode(this.mode === 'dig' ? 'sandbox' : 'dig');
+    });
+    this.updateModeButtons();
+
     this.cheats.bind({
       onClick: () => this.sfx.click(),
       onFlatten: () => this.flattenTerrain(),
-      onChange: () => this.ui.setLaser(this.cheats.laser),
+      onChange: () => {
+        this.ui.setLaser(this.laserActive());
+        if (this.world) this.world.statueLocked = this.cheats.statueLocked;
+      },
       onBuryMoai: () => this.buryMoaiHere(),
       onGotoMoai: () => this.gotoMoai(),
     });
@@ -458,6 +558,39 @@ class Game {
     this.controls.addEventListener('lock', () => {
       this.paused = false;
     });
+  }
+
+  /** Show or hide the in-game HUD for the current mode. */
+  private showHud(on: boolean) {
+    this.hudOn = on;
+    this.ui.showGameHud(on);
+    const dig = this.mode === 'dig';
+    this.ui.hotbarEl.classList.toggle('hidden', !on || dig);
+    this.digHud.show(on && dig);
+    if (!dig) this.ui.hudHint.innerHTML = this.sandboxHint;
+    this.tapeLine.visible = dig && !!this.tapeB;
+    this.updateModeButtons();
+  }
+
+  setMode(m: Mode) {
+    this.mode = m;
+    localStorage.setItem(MODE_KEY, m);
+    this.laserHeld = false;
+    if (this.hudOn) this.showHud(true);
+    else this.updateModeButtons();
+  }
+
+  private updateModeButtons() {
+    document.getElementById('mode-sandbox')?.classList.toggle('on', this.mode === 'sandbox');
+    document.getElementById('mode-dig')?.classList.toggle('on', this.mode === 'dig');
+    const b = document.getElementById('mode-switch-btn');
+    if (b) b.textContent = this.mode === 'dig' ? '🧱 Switch to Sandbox' : '⛏️ Switch to Dig Site';
+  }
+
+  /** Is a laser in hand right now? */
+  private laserActive(): boolean {
+    if (this.mode === 'dig') return this.digHud.tool === 'snipe' || this.digHud.tool === 'bore';
+    return this.cheats.laser;
   }
 
   private showCheats(show: boolean) {
@@ -561,12 +694,72 @@ class Game {
     this.sfx.laser();
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
+    if (this.mode === 'dig') {
+      if (this.digHud.tool === 'bore') this.bore(dir);
+      else this.snipe(dir);
+      return;
+    }
     const limit = this.cheats.laserPierce ? Infinity : 1;
     const hits = this.world.raycastAll(this.camera.position, dir, LASER_RANGE, limit);
-    for (const hit of hits) this.vaporize(hit.x, hit.y, hit.z);
+    for (const hit of hits) {
+      // the bedrock floor is laser-proof (like it is TNT-proof): it stops the beam
+      if (hit.y === 0 || this.world.getBlock(hit.x, hit.y, hit.z) === BEDROCK) break;
+      this.vaporize(hit.x, hit.y, hit.z);
+    }
   }
 
-  private vaporize(x: number, y: number, z: number) {
+  /** Laser bedrock check: the floor stops every beam. */
+  private laserProof(x: number, y: number, z: number): boolean {
+    return y <= 0 || this.world.getBlock(x, y, z) === BEDROCK;
+  }
+
+  /** Dig Site snipe: the first block within range, unless it is the floor or a spared statue block. */
+  private snipe(dir: THREE.Vector3) {
+    const hit = this.world.raycastAll(this.camera.position, dir, this.dig.laserRange, 1)[0];
+    if (!hit || this.laserProof(hit.x, hit.y, hit.z)) return;
+    if (this.dig.spareStatue && this.world.getBlock(hit.x, hit.y, hit.z) === TUFF) return;
+    this.vaporize(hit.x, hit.y, hit.z);
+  }
+
+  /**
+   * Dig Site bore: a square tunnel along the crosshair, `boreWidth` blocks
+   * across, starting at the first block within range and running
+   * `boreLength` blocks on. Spares the statue (if set) and the floor.
+   */
+  private bore(dir: THREE.Vector3) {
+    const s = this.dig;
+    const o = this.camera.position;
+    const hit = this.world.raycastAll(o, dir, s.laserRange, 1)[0];
+    if (!hit) return;
+    const t0 = hit.t ?? 0;
+    const d = dir.clone().normalize();
+    const up = Math.abs(d.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(d, up).normalize();
+    const v = new THREE.Vector3().crossVectors(u, d).normalize();
+    const half = (s.boreWidth - 1) / 2;
+    const cells = new Map<string, [number, number, number]>();
+    const p = new THREE.Vector3();
+    for (let t = t0 + 0.01; t <= t0 + s.boreLength; t += 0.25)
+      for (let a = -half; a <= half + 1e-6; a += 0.5)
+        for (let b = -half; b <= half + 1e-6; b += 0.5) {
+          p.copy(o).addScaledVector(d, t).addScaledVector(u, a).addScaledVector(v, b);
+          const c: [number, number, number] = [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)];
+          cells.set(c.join(), c);
+        }
+    let bursts = 0;
+    const every = Math.max(1, Math.ceil(cells.size / BORE_PARTICLE_BURSTS));
+    let i = 0;
+    for (const [x, y, z] of cells.values()) {
+      if (!this.world.inBounds(x, y, z) || this.laserProof(x, y, z)) continue;
+      const id = this.world.getBlock(x, y, z);
+      if (id === AIR || id === WATER) continue;
+      if (s.spareStatue && id === TUFF) continue;
+      const fx = i++ % every === 0 && bursts++ < BORE_PARTICLE_BURSTS;
+      this.vaporize(x, y, z, fx);
+    }
+  }
+
+  private vaporize(x: number, y: number, z: number, fx = true) {
     const id = this.world.getBlock(x, y, z);
     if (id === AIR) return;
     if (id === TNT) {
@@ -577,8 +770,9 @@ class Game {
       this.triggerFoam(x, y, z);
       return;
     }
-    // Vaporize: everything goes, bedrock included.
+    // Vaporize (callers keep the bedrock floor out of reach).
     this.world.setBlock(x, y, z, AIR);
+    if (!fx) return;
     const color = this.world.textures.tileColors[BLOCKS[id].tiles[1]];
     this.particles.burst(x + 0.5, y + 0.5, z + 0.5, color, 12, 4);
     this.particles.burst(x + 0.5, y + 0.5, z + 0.5, '#ff2222', 8, 3);
@@ -586,7 +780,9 @@ class Game {
 
   /** Keep the beam drawn from the camera to the block under the crosshair; auto-fire while held. */
   private updateLaser(dt: number) {
-    const on = this.cheats.laser && this.controls.isLocked && !this.paused;
+    const active = this.laserActive();
+    this.ui.setLaser(active);
+    const on = active && this.controls.isLocked && !this.paused;
     this.laserBeam.visible = on;
     if (!on) {
       this.laserHeld = false;
@@ -597,7 +793,7 @@ class Game {
     // Start beside the eye so the beam reads as a line converging on the crosshair.
     const origin = this.camera.position.clone().add(new THREE.Vector3(0.24, -0.22, -0.3).applyQuaternion(this.camera.quaternion));
     // Fixed aim: always a set distance down the crosshair line, independent of what it hits.
-    const end = this.camera.position.clone().addScaledVector(dir, 240);
+    const end = this.camera.position.clone().addScaledVector(dir, this.mode === 'dig' ? this.dig.laserRange : 240);
     const seg = end.clone().sub(origin);
     this.laserBeam.position.copy(origin).addScaledVector(seg, 0.5);
     this.laserBeam.scale.set(1, Math.max(0.01, seg.length()), 1);
@@ -610,6 +806,127 @@ class Game {
     }
   }
 
+  // ---------------- Dig Site tools ----------------
+
+  private digKey(e: KeyboardEvent) {
+    const s = this.dig;
+    const t = this.digHud.tool;
+    switch (e.code) {
+      case 'Tab':
+        e.preventDefault();
+        this.digHud.togglePin();
+        return;
+      case 'KeyQ':
+        if (t === 'bore') {
+          s.boreWidth = BORE_WIDTHS[(BORE_WIDTHS.indexOf(s.boreWidth) + 1) % BORE_WIDTHS.length];
+          s.persist();
+          this.digHud.poke();
+          this.sfx.click();
+        }
+        return;
+      case 'KeyR':
+        if (t === 'snipe' || t === 'bore') {
+          s.rapidFire = !s.rapidFire;
+          s.persist();
+          this.digHud.poke();
+          this.sfx.click();
+        }
+        return;
+      case 'KeyX':
+        if (t === 'snipe' || t === 'bore') {
+          s.spareStatue = !s.spareStatue;
+          s.persist();
+          this.digHud.poke();
+          this.sfx.click();
+        }
+        return;
+    }
+  }
+
+  /** Shift+wheel: the tool's main dial. Alt+wheel: bore length. */
+  private digDial(which: 'shift' | 'alt', dir: number) {
+    const t = this.digHud.tool;
+    const key =
+      which === 'alt' ? (t === 'bore' ? 'boreLength' : null)
+      : t === 'snipe' || t === 'bore' ? 'laserRange'
+      : t === 'tnt' ? 'tntRadius'
+      : t === 'foam' ? 'foamRadius'
+      : null;
+    if (!key) return;
+    this.dig.nudge(key, dir);
+    this.digHud.poke();
+  }
+
+  private digPrimary() {
+    switch (this.digHud.tool) {
+      case 'trowel':
+      case 'tnt':
+      case 'foam':
+        this.breakBlock();
+        return;
+      case 'brush':
+        this.breakBlock((id) => id !== TUFF);
+        return;
+      case 'brick':
+        this.breakBlock((id) => id === BRICK);
+        return;
+      case 'snipe':
+      case 'bore':
+        this.laserHeld = this.dig.rapidFire;
+        this.fireLaser();
+        this.laserCd = LASER_REPEAT;
+        return;
+      case 'tape':
+        this.tapeClick();
+        return;
+    }
+  }
+
+  private digSecondary() {
+    switch (this.digHud.tool) {
+      case 'brick':
+        this.placeBlock(BRICK);
+        return;
+      case 'tnt':
+        this.placeBlock(TNT);
+        return;
+      case 'foam':
+        this.placeBlock(FOAM_CAN);
+        return;
+      case 'tape':
+        this.tapeClear();
+        return;
+    }
+  }
+
+  private updateDamage() {
+    const total = this.world.buried.reduce((n, b) => n + (b.blocks ?? 0), 0);
+    this.digHud.setDamage(this.world.statueLost, total);
+  }
+
+  /** Range finder: whatever is under the crosshair, at any distance. */
+  private updateRangeFinder() {
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const hit = this.world.raycastAll(this.camera.position, dir, FINDER_RANGE, 1)[0];
+    const t = this.digHud.tool;
+    const laserRange = t === 'snipe' || t === 'bore' ? this.dig.laserRange : null;
+    let r: RangeReading | null = null;
+    if (hit) {
+      const id = this.world.getBlock(hit.x, hit.y, hit.z);
+      const grade = this.world.flat ? this.world.flat.height : this.gen.heightAt(hit.x, hit.z);
+      r = {
+        dist: hit.t ?? 0,
+        x: hit.x, y: hit.y, z: hit.z,
+        name: id === TUFF ? 'Tuff (statue)' : (BLOCKS[id]?.name ?? 'Block'),
+        vsGrade: hit.y - grade,
+        grade,
+        statue: id === TUFF,
+      };
+    }
+    this.digHud.setRange(r, laserRange, this.tapeText());
+  }
+
   // ---------------- block interaction ----------------
 
   private targetHit() {
@@ -618,11 +935,13 @@ class Game {
     return this.world.raycast(this.camera.position, dir, 6);
   }
 
-  private breakBlock() {
+  /** Break the block in reach under the crosshair; `allow` can refuse some blocks (brush, brick tool). */
+  private breakBlock(allow?: (id: number) => boolean) {
     const hit = this.targetHit();
     if (!hit) return;
     const id = this.world.getBlock(hit.x, hit.y, hit.z);
     if (id === AIR || id === BEDROCK) return;
+    if (allow && !allow(id)) return;
     if (id === TNT) {
       this.igniteTnt(hit.x, hit.y, hit.z);
       return;
@@ -638,7 +957,7 @@ class Game {
     this.sfx.break_();
   }
 
-  private placeBlock() {
+  private placeBlock(block?: number) {
     const hit = this.targetHit();
     if (!hit) return;
     const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
@@ -651,7 +970,7 @@ class Game {
     const py0 = p.y, py1 = p.y + 1.8;
     const pz0 = p.z - 0.31, pz1 = p.z + 0.31;
     if (x + 1 > px0 && x < px1 && y + 1 > py0 && y < py1 && z + 1 > pz0 && z < pz1) return;
-    const id = this.ui.selectedBlock();
+    const id = block ?? this.ui.selectedBlock();
     this.world.setBlock(x, y, z, id);
     this.sfx.place();
   }
@@ -671,7 +990,7 @@ class Game {
   }
 
   private explode(x: number, y: number, z: number) {
-    const R = this.cheats.tntRadius;
+    const R = this.mode === 'dig' ? this.dig.tntRadius : this.cheats.tntRadius;
     const r = Math.ceil(R);
     this.sfx.explode();
     this.shake = Math.min(2.5, R / 4.6);
@@ -716,7 +1035,7 @@ class Game {
     // canister becomes the first foam block
     this.world.setBlock(x, y, z, FOAM);
     const seen = new Set<string>([`${x},${y},${z}`]);
-    const volume = this.cheats.foamVolume;
+    const volume = this.mode === 'dig' ? this.dig.foamVolume : this.cheats.foamVolume;
     const rate = Math.max(FOAM_RATE, volume / FOAM_MAX_TIME);
     const f = { x, y, z, t: 0, rate, left: volume - 1, acc: 0, frontier: [] as [number, number, number][], blocked: [] as [number, number, number][], pushCd: 0, seen };
     this.pushFoamNeighbors(f, x, y, z);
@@ -980,6 +1299,10 @@ class Game {
       this.outline.visible = false;
     }
     this.updateLaser(dt);
+    if (this.mode === 'dig' && this.hudOn) {
+      this.digHud.update();
+      this.updateRangeFinder();
+    }
 
     this.renderer.render(this.scene, this.camera);
   }

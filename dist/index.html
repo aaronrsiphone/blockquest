@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>BLOCKQUEST</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/assets/index-V2Ke2muP.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-R-qLea1f.css">
+    <script type="module" crossorigin src="/assets/index-CFE0o4Nr.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BVS1_rTn.css">
   </head>
   <body>
     <div id="app"></div>
@@ -25,6 +25,10 @@
         <div class="seed-row">
           <label for="seed-input">SEED</label>
           <input id="seed-input" type="text" maxlength="16" placeholder="random" autocomplete="off" />
+        </div>
+        <div class="mode-row">
+          <button id="mode-sandbox" class="btn small">🧱 Sandbox</button>
+          <button id="mode-dig" class="btn small">⛏️ Dig Site</button>
         </div>
         <button id="play-btn" class="btn big">▶ PLAY</button>
         <button id="update-btn" class="btn small">⟳ Update Game (git pull)</button>
@@ -51,6 +55,7 @@
         <button id="resume-btn" class="btn">Resume Game</button>
         <button id="save-btn" class="btn">Save World</button>
         <button id="reset-btn" class="btn danger">Reset World</button>
+        <button id="mode-switch-btn" class="btn small">⛏️ Switch to Dig Site</button>
         <button id="cheats-btn" class="btn small">🧪 Cheats (C)</button>
         <div id="save-msg"></div>
       </div>
@@ -82,6 +87,10 @@
         <div class="cheat-sep">BURIED MOAI</div>
         <p class="cheat-note" id="cheat-moai-info"></p>
         <button id="cheat-moai-goto-btn" class="btn small">🗿 Stand over the moai</button>
+        <div class="cheat-row">
+          <label for="cheat-statueLocked">🛡️ Indestructible statue (easy mode)</label>
+          <input id="cheat-statueLocked" type="checkbox" />
+        </div>
         <div class="cheat-row">
           <label for="cheat-moaiSize">Moai height</label>
           <span id="cheat-moaiSize-val"></span>
