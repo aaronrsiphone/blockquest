@@ -11,6 +11,7 @@ export const CHEAT_DEFAULTS = {
   flatHeight: 32, // surface block y of a flattened world
   flatBlock: DIRT, // surface material of a flattened world
   moaiSize: 40, // height in blocks of a moai buried from the cheat menu
+  statueLocked: false, // easy mode: the statue can't be damaged
   laser: false,
   laserPierce: false, // true: one shot vaporizes every block along the beam to the map edge
   rapidFire: true, // hold the button to keep firing
@@ -39,6 +40,8 @@ export class Cheats {
   flatHeight = CHEAT_DEFAULTS.flatHeight;
   flatBlock: number = CHEAT_DEFAULTS.flatBlock;
   moaiSize = CHEAT_DEFAULTS.moaiSize;
+  statueLocked = CHEAT_DEFAULTS.statueLocked;
+  private lockBox!: HTMLInputElement;
   laser = CHEAT_DEFAULTS.laser;
   laserPierce = CHEAT_DEFAULTS.laserPierce;
   rapidFire = CHEAT_DEFAULTS.rapidFire;
@@ -61,6 +64,7 @@ export class Cheats {
       this.laser = saved.laser === true;
       this.laserPierce = saved.laserPierce === true;
       this.rapidFire = saved.rapidFire !== false;
+      this.statueLocked = saved.statueLocked === true;
     } catch {
       /* ignore bad saved data */
     }
@@ -121,6 +125,12 @@ export class Cheats {
       handlers.onClick();
       handlers.onFlatten();
     });
+    this.lockBox = document.getElementById('cheat-statueLocked') as HTMLInputElement;
+    this.lockBox.addEventListener('change', () => {
+      this.statueLocked = this.lockBox.checked;
+      this.persist();
+      handlers.onChange();
+    });
     document.getElementById('cheat-moai-bury-btn')!.addEventListener('click', () => {
       handlers.onClick();
       handlers.onBuryMoai();
@@ -150,6 +160,7 @@ export class Cheats {
     if (this.readouts.moaiSize) this.readouts.moaiSize.textContent = `${this.moaiSize} blocks`;
     if (this.blockSelect) this.blockSelect.value = String(this.flatBlock);
     if (this.laserBox) this.laserBox.checked = this.laser;
+    if (this.lockBox) this.lockBox.checked = this.statueLocked;
     if (this.pierceSelect) this.pierceSelect.value = this.laserPierce ? 'pierce' : 'first';
     if (this.rapidBox) this.rapidBox.checked = this.rapidFire;
   }
@@ -163,6 +174,7 @@ export class Cheats {
         flatHeight: this.flatHeight,
         flatBlock: this.flatBlock,
         moaiSize: this.moaiSize,
+        statueLocked: this.statueLocked,
         laser: this.laser,
         laserPierce: this.laserPierce,
         rapidFire: this.rapidFire,

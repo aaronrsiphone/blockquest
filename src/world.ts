@@ -1,6 +1,6 @@
 // Chunked world storage, greedy-ish face meshing with vertex AO, DDA raycasting.
 import * as THREE from 'three';
-import { AIR, WATER, GLASS, BLOCKS, DIRT, GRASS, BEDROCK, WOOD, LEAVES, isOpaque, isSolid } from './blocks';
+import { AIR, WATER, GLASS, BLOCKS, DIRT, GRASS, BEDROCK, WOOD, LEAVES, TUFF, isOpaque, isSolid } from './blocks';
 import { WORLD_SIZE, WORLD_HEIGHT, WorldGenerator } from './worldgen';
 import { ATLAS_COLS, ATLAS_ROWS } from './textures';
 import type { TextureSet } from './textures';
@@ -50,6 +50,7 @@ export interface FlatBase {
 export interface RayHit {
   x: number; y: number; z: number;       // block coords
   nx: number; ny: number; nz: number;    // face normal
+  t?: number;                            // distance along the ray to where it enters the block
 }
 
 interface GeomData {
@@ -75,6 +76,12 @@ export class World {
   flat: FlatBase | null = null;
   /** Figures known to be buried in this world (from worldgen or the cheat menu). */
   buried: Burial[] = [];
+  /** Statue (tuff) blocks destroyed so far, by any means. */
+  statueLost = 0;
+  /** Called whenever a statue block is destroyed. */
+  onStatueLost?: () => void;
+  /** Easy mode (cheat): statue blocks can't be changed by anything. */
+  statueLocked = false;
   textures: TextureSet;
   materials: { solid: THREE.Material; glass: THREE.Material; water: THREE.Material };
   private queue: number[] = [];
@@ -170,6 +177,11 @@ export class World {
     if (!this.inBounds(x, y, z)) return;
     const i = this.idx(x, y, z);
     if (this.data[i] === id && this.waterLevel[i] === (id === WATER ? wlvl : 0)) return;
+    if (this.data[i] === TUFF && id !== TUFF) {
+      if (this.statueLocked) return;
+      this.statueLost++;
+      this.onStatueLost?.();
+    }
     this.data[i] = id;
     this.waterLevel[i] = id === WATER ? wlvl : 0;
     if (record) {
@@ -243,6 +255,7 @@ export class World {
     });
     for (const key of chunks) this.buildChunk(Math.floor(key / CHUNKS_Z), key % CHUNKS_Z);
     this.queue = this.queue.filter((k) => !chunks.has(k));
+    b.blocks = n;
     this.buried.push(b);
     return n;
   }
@@ -251,6 +264,7 @@ export class World {
   applyFlat(height: number, block: number) {
     this.flat = { height, block };
     this.buried = [];
+    this.statueLost = 0;
     this.fillFlat();
     this.edits.clear();
     this.waterQueue.clear();
@@ -531,7 +545,7 @@ export class World {
     while (t <= maxDist) {
       const id = this.getBlock(x, y, z);
       if (id !== AIR && id !== WATER) {
-        hits.push({ x, y, z, nx, ny, nz });
+        hits.push({ x, y, z, nx, ny, nz, t });
         if (hits.length >= limit) return hits;
       }
       if (tMaxX < tMaxY && tMaxX < tMaxZ) {

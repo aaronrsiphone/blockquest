@@ -99,7 +99,7 @@ export class WorldGenerator {
         });
         if (!b) continue;
         b.facing = facingAfter(turns);
-        buryFigure(fig, b, (x, y, z, id) => world.setBlockRaw(x, y, z, id));
+        b.blocks = buryFigure(fig, b, (x, y, z, id) => world.setBlockRaw(x, y, z, id));
         this.buried = b;
         break;
       }

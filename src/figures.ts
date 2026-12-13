@@ -173,6 +173,8 @@ export interface Burial {
   cover: number;
   /** horizontal direction the figure faces, as [dx, dz] (set by whoever buries it) */
   facing?: [number, number];
+  /** how many blocks the figure was buried with */
+  blocks?: number;
 }
 
 /** Direction a +z-facing figure faces after `turn(f, turns)`. */
