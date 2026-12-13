@@ -116,38 +116,45 @@ export interface BakedFigure {
 
 /**
  * Decode a baked figure and resample it to `height` blocks tall, every solid
- * cell made of block `id`. A target block is solid when at least half of the
- * source voxels it covers are. Enclosed pockets are filled so it stays solid.
+ * cell made of block `id`. Each target block covers a k×k×k box of source
+ * voxels (k = source voxels per block, the same on every axis), centered on
+ * the source grid, and is solid when at least half of that box's volume is.
+ * Partial voxels count by their overlap, so the result is mirror symmetric
+ * whenever the source is: no floor()-cut bins favoring one side. Enclosed
+ * pockets are filled so it stays solid.
  */
 export function loadFigure(baked: BakedFigure, height: number, id: number): Figure {
   const bin = atob(baked.bits);
-  const src = (i: number) => (bin.charCodeAt(i >> 3) >> (i & 7)) & 1;
-  const k = baked.sy / height; // source voxels per block
-  const sx = Math.max(1, Math.round(baked.sx / k));
-  const sy = Math.max(1, Math.round(height));
-  const sz = Math.max(1, Math.round(baked.sz / k));
-  const cells = new Uint8Array(sx * sy * sz);
-  const span = (t: number, n: number, max: number): [number, number] => {
-    const a = Math.floor((t * max) / n), b = Math.max(a + 1, Math.floor(((t + 1) * max) / n));
-    return [a, Math.min(max, b)];
-  };
-  for (let x = 0; x < sx; x++) {
-    const [x0, x1] = span(x, sx, baked.sx);
-    for (let z = 0; z < sz; z++) {
-      const [z0, z1] = span(z, sz, baked.sz);
-      for (let y = 0; y < sy; y++) {
-        const [y0, y1] = span(y, sy, baked.sy);
-        let on = 0, all = 0;
-        for (let a = x0; a < x1; a++)
-          for (let c = z0; c < z1; c++)
-            for (let b = y0; b < y1; b++) {
-              on += src((a * baked.sz + c) * baked.sy + b);
-              all++;
-            }
-        if (on * 2 >= all) cells[(x * sz + z) * sy + y] = id;
+  const src = (x: number, y: number, z: number) => (bin.charCodeAt(((x * baked.sz + z) * baked.sy + y) >> 3) >> (((x * baked.sz + z) * baked.sy + y) & 7)) & 1;
+  const k = baked.sy / height;
+  // per axis: for each target cell, the source cells it overlaps and by how much
+  const axis = (max: number) => {
+    const n = Math.max(1, Math.round(max / k));
+    const spans: [number, number][][] = [];
+    for (let t = 0; t < n; t++) {
+      const lo = max / 2 + (t - n / 2) * k, hi = lo + k;
+      const span: [number, number][] = [];
+      for (let i = Math.max(0, Math.floor(lo)); i < Math.min(max, Math.ceil(hi)); i++) {
+        const w = Math.min(hi, i + 1) - Math.max(lo, i);
+        if (w > 1e-9) span.push([i, w]);
       }
+      spans.push(span);
     }
-  }
+    return { n, spans };
+  };
+  const X = axis(baked.sx), Y = axis(baked.sy), Z = axis(baked.sz);
+  const sx = X.n, sy = Y.n, sz = Z.n;
+  const cells = new Uint8Array(sx * sy * sz);
+  const half = (k * k * k) / 2 - 1e-6; // tolerance: mirrored cells sum in a different order
+  for (let x = 0; x < sx; x++)
+    for (let z = 0; z < sz; z++)
+      for (let y = 0; y < sy; y++) {
+        let on = 0;
+        for (const [a, wa] of X.spans[x])
+          for (const [c, wc] of Z.spans[z])
+            for (const [b, wb] of Y.spans[y]) if (src(a, b, c)) on += wa * wb * wc;
+        if (on >= half) cells[(x * sz + z) * sy + y] = id;
+      }
   return fillCavities(trim({ name: baked.name, sx, sy, sz, cells }));
 }
 
