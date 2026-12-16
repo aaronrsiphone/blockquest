@@ -13,7 +13,7 @@ export type ToolId = 'trowel' | 'brush' | 'brick' | 'snipe' | 'bore' | 'tnt' | '
 export const TOOLS: { id: ToolId; name: string; hint: string }[] = [
   { id: 'trowel', name: 'Trowel', hint: 'Left-click: dig a block (reach 6)' },
   { id: 'brush', name: 'Brush', hint: 'Left-click: clear soil or rock (reach 6) · never touches the statue' },
-  { id: 'brick', name: 'Survey brick', hint: 'Right-click: place brick · Left-click: pick up a brick' },
+  { id: 'brick', name: 'Survey brick', hint: 'Right-click: place brick · Left-click: dig any block' },
   { id: 'snipe', name: 'Laser · Snipe', hint: 'Left-click: vaporize the first block in range · Shift+wheel: range' },
   { id: 'bore', name: 'Laser · Bore', hint: 'Left-click: bore a tunnel along the crosshair · Shift+wheel: range · Alt+wheel: length · Q: width' },
   { id: 'tnt', name: 'TNT', hint: 'Right-click: place TNT · Left-click TNT: light it · Shift+wheel: blast radius' },
