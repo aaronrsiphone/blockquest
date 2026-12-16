@@ -12,11 +12,16 @@ const CHUNKS_X = WORLD_SIZE / CHUNK;
 const CHUNKS_Z = WORLD_SIZE / CHUNK;
 
 // Water levels: 0 = none, 1-7 = flowing (7 also = falling), 8 = source.
-// Sources never dry up. Flowing water spreads sideways with level-1 and
-// dries when its feeder disappears.
+// Sources never dry up (until something fills their cell). Flowing water
+// spreads level and unbounded, but only while it is connected (through
+// water) to a source: cut the connection and the cut-off body drains away,
+// top layer first.
 export const WATER_SOURCE = 8;
 const WATER_TICK = 0.2; // seconds between water simulation steps
 const WATER_BATCH = 160; // max cells processed per tick
+const DRAIN_STEP = 2; // water level lost per tick by a draining top layer
+const DRAIN_BATCH = 4000; // max draining cells updated per tick
+const DRAIN_MIN = 200; // keep lowering further layers until this many cells changed (columns drain fast)
 
 /** Visible height (0..1) of a water cell by level. */
 function waterHeight(lvl: number): number {
@@ -86,6 +91,13 @@ export class World {
   materials: { solid: THREE.Material; glass: THREE.Material; water: THREE.Material };
   private queue: number[] = [];
   private waterQueue = new Set<number>();
+  /** Cells whose removal (or loss of source status) may have cut flowing water off from its sources. */
+  private connCheck = new Set<number>();
+  /** Flowing water cut off from every source, draining: y -> cell indices. */
+  private drainLayers = new Map<number, Set<number>>();
+  private draining = new Set<number>();
+  private visit!: Uint32Array; // BFS visit stamps
+  private visitGen = 0;
   private waterTimer = 0;
 
   constructor(seed: number, textures: TextureSet, savedEdits?: number[][], savedFlat: FlatBase | null = null) {
@@ -93,6 +105,7 @@ export class World {
     this.textures = textures;
     this.data = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
     this.waterLevel = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
+    this.visit = new Uint32Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
 
     const solid = new THREE.MeshLambertMaterial({
       map: textures.atlas,
@@ -133,6 +146,12 @@ export class World {
       this.data[k] = id;
       this.waterLevel[k] = id === WATER ? lvl : 0;
     }
+
+    // Saved flowing water that no longer connects to a source (e.g. a cave
+    // flood whose source was plugged under older rules) drains.
+    const flowing: number[] = [];
+    for (const [k, [id, lvl]] of this.edits) if (id === WATER && lvl !== WATER_SOURCE) flowing.push(k);
+    this.drainDisconnected(flowing);
 
     // build all chunk meshes
     for (let cx = 0; cx < CHUNKS_X; cx++) {
@@ -182,6 +201,15 @@ export class World {
       this.statueLost++;
       this.onStatueLost?.();
     }
+    // Losing water here — or a source turning into something else — can cut
+    // flowing water off from its sources (draining cells don't count).
+    const wasWater = this.data[i] === WATER;
+    if (
+      wasWater &&
+      !this.draining.has(i) &&
+      (id !== WATER || (this.waterLevel[i] === WATER_SOURCE && wlvl !== WATER_SOURCE))
+    )
+      this.connCheck.add(i);
     this.data[i] = id;
     this.waterLevel[i] = id === WATER ? wlvl : 0;
     if (record) {
@@ -244,7 +272,10 @@ export class World {
     const n = buryFigure(f, b, (x, y, z, id) => {
       if (!this.inBounds(x, y, z) || y === 0) return;
       const i = this.idx(x, y, z);
-      if (this.data[i] === WATER) for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
+      if (this.data[i] === WATER) {
+        for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
+        this.connCheck.add(i);
+      }
       this.data[i] = id;
       this.waterLevel[i] = 0;
       if (this.flat && id === this.flatBlockAt(y)) this.edits.delete(i);
@@ -268,6 +299,9 @@ export class World {
     this.fillFlat();
     this.edits.clear();
     this.waterQueue.clear();
+    this.connCheck.clear();
+    this.drainLayers.clear();
+    this.draining.clear();
     this.queue.length = 0;
     for (let cx = 0; cx < CHUNKS_X; cx++) for (let cz = 0; cz < CHUNKS_Z; cz++) this.buildChunk(cx, cz);
   }
@@ -325,6 +359,110 @@ export class World {
   }
 
   private tickWater() {
+    this.tickFlow();
+    if (this.connCheck.size) {
+      const seeds: number[] = [];
+      for (const i of this.connCheck) {
+        seeds.push(i); // a source that became flowing water
+        const [x, y, z] = this.decode(i);
+        for (const [dx, dy, dz] of NEIGHBORS) {
+          if (this.inBounds(x + dx, y + dy, z + dz)) seeds.push(this.idx(x + dx, y + dy, z + dz));
+        }
+      }
+      this.connCheck.clear();
+      this.drainDisconnected(seeds);
+    }
+    this.tickDrain();
+  }
+
+  /**
+   * Flood-fill flowing water from each seed (6-connected). A body that
+   * reaches no source is cut off and starts draining. Each body is walked
+   * once per call, however many seeds touch it.
+   */
+  private drainDisconnected(seeds: Iterable<number>) {
+    const plane = WORLD_SIZE * WORLD_HEIGHT;
+    if (++this.visitGen === 0xffffffff) {
+      this.visit.fill(0);
+      this.visitGen = 1;
+    }
+    const gen = this.visitGen;
+    const isFlowing = (i: number) =>
+      this.data[i] === WATER && this.waterLevel[i] !== WATER_SOURCE && !this.draining.has(i);
+    const stack: number[] = [];
+    for (const seed of seeds) {
+      if (this.visit[seed] === gen || !isFlowing(seed)) continue;
+      const body: number[] = [];
+      let connected = false;
+      this.visit[seed] = gen;
+      stack.push(seed);
+      while (stack.length && !connected) {
+        const i = stack.pop()!;
+        body.push(i);
+        const y = i % WORLD_HEIGHT;
+        const z = Math.floor(i / WORLD_HEIGHT) % WORLD_SIZE;
+        const x = Math.floor(i / plane);
+        const near: number[] = [];
+        if (y > 0) near.push(i - 1);
+        if (y < WORLD_HEIGHT - 1) near.push(i + 1);
+        if (z > 0) near.push(i - WORLD_HEIGHT);
+        if (z < WORLD_SIZE - 1) near.push(i + WORLD_HEIGHT);
+        if (x > 0) near.push(i - plane);
+        if (x < WORLD_SIZE - 1) near.push(i + plane);
+        for (const n of near) {
+          if (this.data[n] !== WATER) continue;
+          if (this.waterLevel[n] === WATER_SOURCE) connected = true;
+          else if (this.visit[n] !== gen && !this.draining.has(n)) {
+            this.visit[n] = gen;
+            stack.push(n);
+          }
+        }
+      }
+      stack.length = 0;
+      // Reached a source: stop early. Cells visited so far belong to this
+      // connected body, so other seeds that hit them are skipped correctly.
+      if (connected) continue;
+      for (const i of body) {
+        this.draining.add(i);
+        const y = i % WORLD_HEIGHT;
+        let layer = this.drainLayers.get(y);
+        if (!layer) this.drainLayers.set(y, (layer = new Set()));
+        layer.add(i);
+      }
+    }
+  }
+
+  /**
+   * Lower draining water a step, top layer first, so the surface visibly
+   * sinks. Small layers (waterfall columns) don't hold up the ones below.
+   * Cells that reach level 0 become air.
+   */
+  private tickDrain() {
+    if (!this.drainLayers.size) return;
+    const ys = [...this.drainLayers.keys()].sort((a, b) => b - a);
+    let changed = 0;
+    for (const y of ys) {
+      if (changed >= DRAIN_MIN) break;
+      const layer = this.drainLayers.get(y)!;
+      for (const i of layer) {
+        if (changed >= DRAIN_BATCH) return;
+        changed++;
+        const [x, , z] = this.decode(i);
+        const lvl = this.data[i] === WATER ? Math.min(this.waterLevel[i], 7) : 0;
+        const next = lvl - DRAIN_STEP;
+        if (next > 0) {
+          this.setBlock(x, y, z, WATER, true, next);
+          continue;
+        }
+        if (lvl > 0) this.setBlock(x, y, z, AIR); // still marked draining: no reconnect check
+        layer.delete(i);
+        this.draining.delete(i);
+      }
+      if (layer.size === 0) this.drainLayers.delete(y);
+    }
+  }
+
+  private tickFlow() {
     if (this.waterQueue.size === 0) return;
     const batch = Array.from(this.waterQueue);
     this.waterQueue.clear();
@@ -334,7 +472,7 @@ export class World {
         continue;
       }
       const idx = batch[i];
-      if (this.data[idx] !== WATER) continue;
+      if (this.data[idx] !== WATER || this.draining.has(idx)) continue;
       const [x, y, z] = this.decode(idx);
       this.processWaterCell(x, y, z, idx);
     }
