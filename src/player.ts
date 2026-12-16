@@ -63,8 +63,16 @@ export class Player {
 
   update(input: PlayerInput, dt: number, camera: THREE.Camera, now: number) {
     // movement basis from camera yaw
+    // At (or near) straight up/down the horizontal part of the view direction
+    // shrinks to ~0 and is dominated by float noise, which skews WASD. The
+    // camera's up vector tilts toward the look direction as pitch grows, so
+    // blending it in gives a horizontal "screen forward" that is always well
+    // defined: |dir_h| = cos(pitch), |up_h| = |sin(pitch)|.
     const fwd = new THREE.Vector3();
     camera.getWorldDirection(fwd);
+    const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    // looking down → up leans forward (add it); looking up → up leans back (subtract)
+    fwd.addScaledVector(camUp, fwd.y < 0 ? 1 : -1);
     fwd.y = 0;
     fwd.normalize();
     const right = new THREE.Vector3(fwd.z, 0, -fwd.x);

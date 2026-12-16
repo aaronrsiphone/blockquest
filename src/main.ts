@@ -113,6 +113,11 @@ class Game {
     this.camera.position.set(64, 40, 64);
 
     this.controls = new PointerLockControls(this.camera, renderer.domElement);
+    // Keep pitch a hair off ±90°: at exactly straight up/down the YXZ euler
+    // round-trip PointerLockControls does each mouse move is gimbal-locked and
+    // corrupts yaw with float noise.
+    this.controls.minPolarAngle = 1e-3;
+    this.controls.maxPolarAngle = Math.PI - 1e-3;
     this.scene.fog = new THREE.Fog(0x87c5eb, 60, 210);
     this.scene.background = new THREE.Color(0x87c5eb);
 
