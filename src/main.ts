@@ -867,13 +867,11 @@ class Game {
       case 'trowel':
       case 'tnt':
       case 'foam':
+      case 'brick':
         this.breakBlock();
         return;
       case 'brush':
         this.breakBlock((id) => id !== TUFF);
-        return;
-      case 'brick':
-        this.breakBlock((id) => id === BRICK);
         return;
       case 'snipe':
       case 'bore':
@@ -940,7 +938,7 @@ class Game {
     return this.world.raycast(this.camera.position, dir, 6);
   }
 
-  /** Break the block in reach under the crosshair; `allow` can refuse some blocks (brush, brick tool). */
+  /** Break the block in reach under the crosshair; `allow` can refuse some blocks (brush). */
   private breakBlock(allow?: (id: number) => boolean) {
     const hit = this.targetHit();
     if (!hit) return;
