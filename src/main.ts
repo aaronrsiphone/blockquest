@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import './style.css';
 import { buildTextures } from './textures';
-import { World } from './world';
+import { World, WATER_FORMAT } from './world';
 import { Player } from './player';
 import type { PlayerInput } from './player';
 import { Particles } from './particles';
@@ -44,6 +44,7 @@ interface SaveData {
   flat?: FlatBase | null; // world was flattened by the cheat menu
   buried?: Burial[]; // where figures are buried (their blocks are in the seed or the edits)
   statueLost?: number; // statue blocks destroyed so far
+  waterFormat?: number; // water level encoding (absent: before finite flow)
 }
 
 class Game {
@@ -284,7 +285,7 @@ class Game {
     this.foams = [];
 
     const tex = buildTextures();
-    this.world = new World(seed, tex, saved?.edits, saved?.flat ?? null);
+    this.world = new World(seed, tex, saved?.edits, saved?.flat ?? null, saved ? saved.waterFormat ?? 1 : WATER_FORMAT);
     if (saved?.buried) this.world.buried = saved.buried;
     this.scene.add(this.world.group);
     this.setupClouds(tex.clouds);
@@ -338,6 +339,7 @@ class Game {
       flat: this.world.flat,
       buried: this.world.buried,
       statueLost: this.world.statueLost,
+      waterFormat: WATER_FORMAT,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));

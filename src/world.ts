@@ -11,18 +11,26 @@ const CHUNK = 16;
 const CHUNKS_X = WORLD_SIZE / CHUNK;
 const CHUNKS_Z = WORLD_SIZE / CHUNK;
 
-// Water levels: 0 = none, 1-7 = flowing (7 also = falling), 8 = source.
-// Sources never dry up. Flowing water spreads sideways with level-1 and
-// dries when its feeder disappears.
-export const WATER_SOURCE = 8;
+// Water levels: 0 = none, 1..FLOW_MAX = flowing (FLOW_MAX also = falling),
+// WATER_SOURCE = source. Sources (lakes, the sea) never dry up. Flowing water
+// loses one level per block it spreads sideways and only exists while it is
+// fed — by water above it, or by a stronger neighbor that rests on something.
+// Cut the feed (plug the source, punch a hole upstream) and the flow recedes.
+/** How far water spreads across flat ground from a source or a waterfall landing. Tune here. */
+export const FLOW_RANGE = 10;
+const FLOW_MAX = FLOW_RANGE;
+export const WATER_SOURCE = 255;
+/** Saves before finite flow stored sources as 8 and flowing water as 1-7. */
+export const WATER_FORMAT = 2;
+const LEGACY_WATER_SOURCE = 8;
 const WATER_TICK = 0.2; // seconds between water simulation steps
 const WATER_BATCH = 160; // max cells processed per tick
 
 /** Visible height (0..1) of a water cell by level. */
 function waterHeight(lvl: number): number {
-  if (lvl >= 7) return 0.9; // full, flat surface
-  if (lvl <= 0) return 0.85; // legacy/default water without level info
-  return 0.18 + lvl * 0.1;
+  if (lvl >= FLOW_MAX) return 0.9; // full, flat surface
+  if (lvl <= 0) return 0.85; // default water without level info
+  return 0.18 + lvl * (0.7 / FLOW_MAX);
 }
 
 const H4: [number, number][] = [
@@ -88,7 +96,13 @@ export class World {
   private waterQueue = new Set<number>();
   private waterTimer = 0;
 
-  constructor(seed: number, textures: TextureSet, savedEdits?: number[][], savedFlat: FlatBase | null = null) {
+  constructor(
+    seed: number,
+    textures: TextureSet,
+    savedEdits?: number[][],
+    savedFlat: FlatBase | null = null,
+    waterFormat = WATER_FORMAT
+  ) {
     this.seed = seed;
     this.textures = textures;
     this.data = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
@@ -117,7 +131,9 @@ export class World {
     if (savedEdits)
       for (const e of savedEdits) {
         // entries are [idx, id] (legacy) or [idx, id, waterLevel]
-        this.edits.set(e[0], [e[1], e.length > 2 ? e[2] : e[1] === WATER ? WATER_SOURCE : 0]);
+        let lvl = e.length > 2 ? e[2] : e[1] === WATER ? WATER_SOURCE : 0;
+        if (waterFormat < WATER_FORMAT && lvl >= LEGACY_WATER_SOURCE) lvl = WATER_SOURCE;
+        this.edits.set(e[0], [e[1], lvl]);
       }
 
     const gen = new WorldGenerator(seed);
@@ -133,6 +149,9 @@ export class World {
       this.data[k] = id;
       this.waterLevel[k] = id === WATER ? lvl : 0;
     }
+    // Re-check saved flowing water so floods with no feed (e.g. from older
+    // rules, which never drained) recede.
+    for (const [k, [id, lvl]] of this.edits) if (id === WATER && lvl !== WATER_SOURCE) this.scheduleWaterIdx(k);
 
     // build all chunk meshes
     for (let cx = 0; cx < CHUNKS_X; cx++) {
@@ -191,7 +210,7 @@ export class World {
     }
     // water simulation: re-evaluate this cell and its neighbors
     this.scheduleWaterIdx(i);
-    for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
+    this.scheduleWaterAround(x, y, z);
     const cx = Math.floor(x / CHUNK);
     const cz = Math.floor(z / CHUNK);
     this.queueChunk(cx, cz);
@@ -244,7 +263,7 @@ export class World {
     const n = buryFigure(f, b, (x, y, z, id) => {
       if (!this.inBounds(x, y, z) || y === 0) return;
       const i = this.idx(x, y, z);
-      if (this.data[i] === WATER) for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
+      if (this.data[i] === WATER) this.scheduleWaterAround(x, y, z);
       this.data[i] = id;
       this.waterLevel[i] = 0;
       if (this.flat && id === this.flatBlockAt(y)) this.edits.delete(i);
@@ -300,6 +319,16 @@ export class World {
     this.waterQueue.add(this.idx(x, y, z));
   }
 
+  /**
+   * Re-evaluate water that a change at (x,y,z) can affect: its six neighbors,
+   * plus the side neighbors of the cell above — whether that cell rests on
+   * something (and so feeds them) depends on this one.
+   */
+  private scheduleWaterAround(x: number, y: number, z: number) {
+    for (const [dx, dy, dz] of NEIGHBORS) this.scheduleWater(x + dx, y + dy, z + dz);
+    for (const [dx, dz] of H4) this.scheduleWater(x + dx, y + 1, z + dz);
+  }
+
   private scheduleWaterIdx(i: number) {
     this.waterQueue.add(i);
   }
@@ -340,52 +369,61 @@ export class World {
     }
   }
 
+  /** Feeding strength of a water cell: a source feeds its neighbors at FLOW_MAX. */
+  private strength(lvl: number): number {
+    return lvl === WATER_SOURCE ? FLOW_MAX + 1 : lvl;
+  }
+
+  /**
+   * Whether water here can spread sideways (and so feed its neighbors): it
+   * must rest on solid ground or on source water (a lake surface). Water over
+   * a hole or on top of a falling column pours down instead.
+   */
+  private restsOnSomething(x: number, y: number, z: number): boolean {
+    const below = this.getBlock(x, y - 1, z);
+    if (isSolid(below)) return true;
+    return below === WATER && this.getWaterLevel(x, y - 1, z) === WATER_SOURCE;
+  }
+
   private processWaterCell(x: number, y: number, z: number, idx: number) {
     const lvl = this.waterLevel[idx];
-    const isSource = lvl >= WATER_SOURCE;
-    const flowLvl = isSource ? 7 : lvl;
-    const below = this.getBlock(x, y - 1, z);
-    const above = this.getBlock(x, y + 1, z);
+    const isSource = lvl === WATER_SOURCE;
 
-    // Flow down: create water below. A non-source cell with no water above
-    // MOVES down (removes itself) — no floating puddles, waterfall lips
-    // recede upward as they drain.
-    if (below === AIR) {
-      this.setBlock(x, y - 1, z, WATER, true, flowLvl);
-      if (!isSource && above !== WATER) {
-        this.setBlock(x, y, z, AIR);
-      }
-      return;
-    }
-
-    // Drying (non-source, supported): water survives while fed — water above
-    // or any horizontal water neighbor. Pools and floods are permanent.
+    // Flowing water holds what its feeders give it: full when water pours in
+    // from above, else one less than its strongest resting neighbor. With no
+    // feeder it dries up; levels only ever drop away from the feed, so a cut-
+    // off flow can't sustain itself and recedes block by block.
     if (!isSource) {
-      let fed = above === WATER;
-      if (!fed) {
+      let want = 0;
+      if (this.getBlock(x, y + 1, z) === WATER) want = FLOW_MAX;
+      else
         for (const [dx, dz] of H4) {
-          if (this.getBlock(x + dx, y, z + dz) === WATER) {
-            fed = true;
-            break;
-          }
+          const nx = x + dx, nz = z + dz;
+          if (this.getBlock(nx, y, nz) !== WATER || !this.restsOnSomething(nx, y, nz)) continue;
+          want = Math.max(want, this.strength(this.getWaterLevel(nx, y, nz)) - 1);
         }
-      }
-      if (!fed) {
+      if (want <= 0) {
         this.setBlock(x, y, z, AIR); // reschedules neighbors automatically
+        return;
+      }
+      if (want !== lvl) {
+        this.setBlock(x, y, z, WATER, true, want); // reschedules this cell and neighbors
         return;
       }
     }
 
-    // Spread sideways into air — unbounded, same level ("infinitely level").
-    // Solid ground always supports spreading (waterfall landings spread out);
-    // a water surface supports spreading only for cells NOT inside a falling
-    // column (above !== water), so columns don't spray sideways mid-fall.
-    if (isSolid(below) || (below === WATER && above !== WATER)) {
-      for (const [dx, dz] of H4) {
-        if (this.getBlock(x + dx, y, z + dz) === AIR) {
-          this.setBlock(x + dx, y, z + dz, WATER, true, flowLvl);
-        }
-      }
+    // Flow down: a column of falling water. Water over a hole doesn't spread.
+    if (this.getBlock(x, y - 1, z) === AIR) {
+      this.setBlock(x, y - 1, z, WATER, true, FLOW_MAX);
+      return;
+    }
+
+    // Spread sideways into air, one level weaker per block.
+    if (!this.restsOnSomething(x, y, z)) return;
+    const out = this.strength(lvl) - 1;
+    if (out <= 0) return;
+    for (const [dx, dz] of H4) {
+      if (this.getBlock(x + dx, y, z + dz) === AIR) this.setBlock(x + dx, y, z + dz, WATER, true, out);
     }
   }
 
