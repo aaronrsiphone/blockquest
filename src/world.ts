@@ -332,13 +332,17 @@ export class World {
 
   // ---------------- water simulation ----------------
 
+  // Only water cells are queued: the flow step ignores anything else, and a
+  // cell that turns into water later is queued then by setBlock. This keeps
+  // big edits (TNT, the laser, mass deletes) from flooding the queue with
+  // dry cells that would use up the per-tick budget.
   scheduleWater(x: number, y: number, z: number) {
     if (!this.inBounds(x, y, z)) return;
-    this.waterQueue.add(this.idx(x, y, z));
+    this.scheduleWaterIdx(this.idx(x, y, z));
   }
 
   private scheduleWaterIdx(i: number) {
-    this.waterQueue.add(i);
+    if (this.data[i] === WATER) this.waterQueue.add(i);
   }
 
   getWaterLevel(x: number, y: number, z: number): number {
@@ -465,16 +469,20 @@ export class World {
     }
   }
 
+  /**
+   * Process up to WATER_BATCH queued water cells, oldest first. Cells queued
+   * while this batch runs go to the back, so a busy flow can't starve cells
+   * that have been waiting (e.g. a lake bottom over a fresh hole).
+   */
   private tickFlow() {
     if (this.waterQueue.size === 0) return;
-    const batch = Array.from(this.waterQueue);
-    this.waterQueue.clear();
-    for (let i = 0; i < batch.length; i++) {
-      if (i >= WATER_BATCH) {
-        this.waterQueue.add(batch[i]); // defer overflow to next tick
-        continue;
-      }
-      const idx = batch[i];
+    const batch: number[] = [];
+    for (const idx of this.waterQueue) {
+      if (batch.length >= WATER_BATCH) break;
+      this.waterQueue.delete(idx);
+      if (this.data[idx] === WATER && !this.draining.has(idx)) batch.push(idx);
+    }
+    for (const idx of batch) {
       if (this.data[idx] !== WATER || this.draining.has(idx)) continue;
       const [x, y, z] = this.decode(idx);
       this.processWaterCell(x, y, z, idx);
