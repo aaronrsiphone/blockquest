@@ -120,8 +120,9 @@ export interface BakedFigure {
  * voxels (k = source voxels per block, the same on every axis), centered on
  * the source grid, and is solid when at least half of that box's volume is.
  * Partial voxels count by their overlap, so the result is mirror symmetric
- * whenever the source is: no floor()-cut bins favoring one side. Enclosed
- * pockets are filled so it stays solid.
+ * whenever the source is: no floor()-cut bins favoring one side. Thin parts
+ * that fell below half and left pieces floating are joined back on (see
+ * joinPieces), and enclosed pockets are filled so it stays solid.
  */
 export function loadFigure(baked: BakedFigure, height: number, id: number): Figure {
   const bin = atob(baked.bits);
@@ -145,6 +146,7 @@ export function loadFigure(baked: BakedFigure, height: number, id: number): Figu
   const X = axis(baked.sx), Y = axis(baked.sy), Z = axis(baked.sz);
   const sx = X.n, sy = Y.n, sz = Z.n;
   const cells = new Uint8Array(sx * sy * sz);
+  const cover = new Float32Array(sx * sy * sz); // share of each block's box that is solid
   const half = (k * k * k) / 2 - 1e-6; // tolerance: mirrored cells sum in a different order
   for (let x = 0; x < sx; x++)
     for (let z = 0; z < sz; z++)
@@ -153,9 +155,124 @@ export function loadFigure(baked: BakedFigure, height: number, id: number): Figu
         for (const [a, wa] of X.spans[x])
           for (const [c, wc] of Z.spans[z])
             for (const [b, wb] of Y.spans[y]) if (src(a, b, c)) on += wa * wb * wc;
+        cover[(x * sz + z) * sy + y] = on / (k * k * k);
         if (on >= half) cells[(x * sz + z) * sy + y] = id;
       }
-  return fillCavities(trim({ name: baked.name, sx, sy, sz, cells }));
+  const f = { name: baked.name, sx, sy, sz, cells };
+  joinPieces(f, cover, id);
+  return fillCavities(trim(f));
+}
+
+/**
+ * Join every loose piece of `f` to its biggest piece, in place, so the figure
+ * is one connected lump (face to face) and a thin leg or stem doesn't leave a
+ * floating hoof or flower head behind. Pieces are joined one at a time,
+ * nearest first, along the path that costs least, where stepping onto an
+ * empty block costs more the less of it the source model covered (`cover`,
+ * 0..1). Bridges therefore follow the thin part that was lost, and only cross
+ * plain air when nothing better exists.
+ */
+export function joinPieces(f: Figure, cover: Float32Array, id: number): number {
+  const { sx, sy, sz, cells } = f;
+  const n = cells.length;
+  // label pieces
+  const piece = new Int32Array(n).fill(-1);
+  const sizes: number[] = [];
+  const stack: number[] = [];
+  const neighbors = (i: number, visit: (j: number) => void) => {
+    const y = i % sy, xz = (i - y) / sy, z = xz % sz, x = (xz - z) / sz;
+    if (x > 0) visit(i - sz * sy);
+    if (x < sx - 1) visit(i + sz * sy);
+    if (z > 0) visit(i - sy);
+    if (z < sz - 1) visit(i + sy);
+    if (y > 0) visit(i - 1);
+    if (y < sy - 1) visit(i + 1);
+  };
+  for (let i = 0; i < n; i++) {
+    if (!cells[i] || piece[i] >= 0) continue;
+    const p = sizes.length;
+    let count = 0;
+    piece[i] = p;
+    stack.push(i);
+    while (stack.length) {
+      const j = stack.pop()!;
+      count++;
+      neighbors(j, (q) => {
+        if (cells[q] && piece[q] < 0) { piece[q] = p; stack.push(q); }
+      });
+    }
+    sizes.push(count);
+  }
+  if (sizes.length < 2) return 0;
+
+  // grow outward from the joined set (Dijkstra); each time the search reaches
+  // a loose piece, lay its path and add the piece to the set as fresh sources
+  const joined = new Uint8Array(n);
+  const dist = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  const heap = new MinHeap();
+  const addPiece = (p: number) => {
+    for (let i = 0; i < n; i++) if (piece[i] === p) { joined[i] = 1; dist[i] = 0; heap.push(0, i); }
+  };
+  addPiece(sizes.indexOf(Math.max(...sizes)));
+  let left = sizes.length - 1, added = 0;
+  while (left > 0 && heap.size) {
+    const [d, i] = heap.pop();
+    if (d > dist[i]) continue;
+    if (cells[i] && !joined[i]) {
+      for (let j = prev[i]; j >= 0 && !joined[j]; j = prev[j]) {
+        if (!cells[j]) { cells[j] = id; added++; }
+        joined[j] = 1;
+        dist[j] = 0;
+        heap.push(0, j);
+      }
+      addPiece(piece[i]);
+      left--;
+      continue;
+    }
+    neighbors(i, (j) => {
+      if (joined[j]) return;
+      const step = cells[j] ? 0 : 1.05 - cover[j] + (cover[j] === 0 ? 2 : 0);
+      if (d + step < dist[j]) { dist[j] = d + step; prev[j] = i; heap.push(dist[j], j); }
+    });
+  }
+  return added;
+}
+
+/** Binary min-heap of [priority, value] pairs. */
+class MinHeap {
+  private a: [number, number][] = [];
+  get size(): number {
+    return this.a.length;
+  }
+  push(pri: number, val: number): void {
+    const a = this.a;
+    a.push([pri, val]);
+    for (let i = a.length - 1; i > 0; ) {
+      const p = (i - 1) >> 1;
+      if (a[p][0] <= a[i][0]) break;
+      [a[p], a[i]] = [a[i], a[p]];
+      i = p;
+    }
+  }
+  pop(): [number, number] {
+    const a = this.a;
+    const top = a[0];
+    const last = a.pop()!;
+    if (a.length) {
+      a[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < a.length && a[l][0] < a[m][0]) m = l;
+        if (r < a.length && a[r][0] < a[m][0]) m = r;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
 }
 
 // ------------------------------------------------------------ burial ----
