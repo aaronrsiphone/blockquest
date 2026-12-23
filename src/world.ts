@@ -99,6 +99,8 @@ export class World {
   private drainLayers = new Map<number, Set<number>>();
   private draining = new Set<number>();
   private visit!: Uint32Array; // BFS visit stamps
+  /** 1 = falling water: poured down from above and not yet landed. It never spreads sideways. */
+  private falling!: Uint8Array;
   private visitGen = 0;
   private waterTimer = 0;
 
@@ -108,6 +110,7 @@ export class World {
     this.data = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
     this.waterLevel = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
     this.visit = new Uint32Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
+    this.falling = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
 
     const solid = new THREE.MeshLambertMaterial({
       map: textures.atlas,
@@ -215,6 +218,7 @@ export class World {
       this.connCheck.add(i);
     this.data[i] = id;
     this.waterLevel[i] = id === WATER ? wlvl : 0;
+    this.falling[i] = 0;
     if (record) {
       // In a flattened world only differences from the level field are kept.
       if (this.flat && id === this.flatBlockAt(y)) this.edits.delete(i);
@@ -489,6 +493,41 @@ export class World {
     }
   }
 
+  /** Water that is resting, not falling: a waterfall's landing spot or a pool. */
+  private isRestingWater(x: number, y: number, z: number): boolean {
+    if (!this.inBounds(x, y, z)) return false;
+    const i = this.idx(x, y, z);
+    return this.data[i] === WATER && !this.falling[i] && !this.draining.has(i);
+  }
+
+  /** Something water can rest on: solid ground or resting water. */
+  private supportsWater(x: number, y: number, z: number): boolean {
+    const b = this.getBlock(x, y, z);
+    return isSolid(b) || (b === WATER && this.isRestingWater(x, y, z));
+  }
+
+  /**
+   * The layer around (x, y, z) has filled in: no air on any side that water
+   * could still spread into (air over a hole doesn't count; water falls there).
+   */
+  private layerFilled(x: number, y: number, z: number): boolean {
+    for (const [dx, dz] of H4)
+      if (this.getBlock(x + dx, y, z + dz) === AIR && this.supportsWater(x + dx, y - 1, z + dz)) return false;
+    return true;
+  }
+
+  private fedFromSide(x: number, y: number, z: number): boolean {
+    for (const [dx, dz] of H4) if (this.isRestingWater(x + dx, y, z + dz)) return true;
+    return false;
+  }
+
+  /**
+   * Down first, then sideways. Water poured from above is "falling": it drops
+   * straight down and never spreads sideways, so a waterfall stays a curtain
+   * instead of bulging out at the height of its lip. Falling water lands on
+   * solid ground, or on resting water once the layer under it has filled in,
+   * so pools fill from the bottom up, one layer at a time.
+   */
   private processWaterCell(x: number, y: number, z: number, idx: number) {
     const lvl = this.waterLevel[idx];
     const isSource = lvl >= WATER_SOURCE;
@@ -496,28 +535,49 @@ export class World {
     const below = this.getBlock(x, y - 1, z);
     const above = this.getBlock(x, y + 1, z);
 
-    // Flow down: create water below. A non-source cell with no water above
-    // MOVES down (removes itself) — no floating puddles, waterfall lips
-    // recede upward as they drain.
+    let falling: boolean;
+    if (isSource) falling = false;
+    else if (below === AIR) falling = true;
+    else if (below === WATER) {
+      if (this.falling[idx - 1]) falling = true;
+      else if (this.falling[idx]) falling = !this.layerFilled(x, y - 1, z);
+      else falling = false;
+    } else falling = false;
+    if (falling !== (this.falling[idx] === 1)) {
+      this.falling[idx] = falling ? 1 : 0;
+      if (!falling) this.scheduleWater(x, y + 1, z); // the column above may land on this now
+    }
+    // A resting cell under falling water: once this layer has filled in,
+    // the falling cell above can land.
+    if (!falling && above === WATER && this.inBounds(x, y + 1, z) && this.falling[idx + 1] && this.layerFilled(x, y, z))
+      this.scheduleWater(x, y + 1, z);
+
+    // Flow down: create falling water below. A cell that is fed neither from
+    // above nor from resting water beside it MOVES down (removes itself), so
+    // there are no floating puddles. A waterfall's lip, fed from the side,
+    // stays and keeps pouring.
     if (below === AIR) {
       this.setBlock(x, y - 1, z, WATER, true, flowLvl);
-      if (!isSource && above !== WATER) {
+      this.falling[idx - 1] = 1;
+      if (!isSource && above !== WATER && !this.fedFromSide(x, y, z)) {
         this.setBlock(x, y, z, AIR);
       }
       return;
     }
 
-    // Drying (non-source, supported): water survives while fed — water above
-    // or any horizontal water neighbor. Pools and floods are permanent.
+    // Drying (non-source, supported): water survives while fed — water above,
+    // or water beside it (resting water only, for falling water).
     if (!isSource) {
       let fed = above === WATER;
       if (!fed) {
-        for (const [dx, dz] of H4) {
-          if (this.getBlock(x + dx, y, z + dz) === WATER) {
-            fed = true;
-            break;
+        if (falling) fed = this.fedFromSide(x, y, z);
+        else
+          for (const [dx, dz] of H4) {
+            if (this.getBlock(x + dx, y, z + dz) === WATER) {
+              fed = true;
+              break;
+            }
           }
-        }
       }
       if (!fed) {
         this.setBlock(x, y, z, AIR); // reschedules neighbors automatically
@@ -526,14 +586,16 @@ export class World {
     }
 
     // Spread sideways into air — unbounded, same level ("infinitely level").
-    // Solid ground always supports spreading (waterfall landings spread out);
-    // a water surface supports spreading only for cells NOT inside a falling
-    // column (above !== water), so columns don't spray sideways mid-fall.
-    if (isSolid(below) || (below === WATER && above !== WATER)) {
-      for (const [dx, dz] of H4) {
-        if (this.getBlock(x + dx, y, z + dz) === AIR) {
-          this.setBlock(x + dx, y, z + dz, WATER, true, flowLvl);
-        }
+    // Falling water never spreads. Water on solid ground flows over edges
+    // (the cell it makes there then falls); water resting on water spreads
+    // only onto something that holds it, so a waterfall's lip doesn't spray
+    // sideways across the gap it pours into.
+    if (falling) return;
+    const onSolid = isSolid(below);
+    if (!onSolid && below !== WATER) return;
+    for (const [dx, dz] of H4) {
+      if (this.getBlock(x + dx, y, z + dz) === AIR && (onSolid || this.supportsWater(x + dx, y - 1, z + dz))) {
+        this.setBlock(x + dx, y, z + dz, WATER, true, flowLvl);
       }
     }
   }
