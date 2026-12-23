@@ -5,7 +5,7 @@
 // the same stone, and every block is an ordinary block: break it, blast it with
 // TNT or vaporize it with the laser.
 //
-// Pipeline:  STL mesh  →  tools/stl-to-figure.mjs (offline: voxelize, fill
+// Pipeline:  STL mesh (glTF via tools/gltf-to-stl.mjs)  →  tools/stl-to-figure.mjs (offline: voxelize, fill
 // pockets, bake to a bitmask in src/models/)  →  loadFigure() resamples it to
 // the wanted size  →  turn() faces it some way, always upright  →
 // planBurial() finds a spot where the ground covers all of it  →

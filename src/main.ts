@@ -31,7 +31,8 @@ const LASER_UP = new THREE.Vector3(0, 1, 0);
 const MODE_KEY = 'blockquest-mode';
 const FINDER_RANGE = 160; // range finder reach
 const BORE_PARTICLE_BURSTS = 40; // cap on particle bursts per bore shot
-import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT, moai } from './worldgen';
+import { WorldGenerator, WORLD_SIZE, WORLD_HEIGHT, figure } from './worldgen';
+import { FIGURES } from './models';
 
 const SAVE_KEY = 'blockquest_save_v1';
 const DAY_LENGTH = 180; // seconds per full day
@@ -43,6 +44,7 @@ interface SaveData {
   time: number;
   flat?: FlatBase | null; // world was flattened by the cheat menu
   buried?: Burial[]; // where figures are buried (their blocks are in the seed or the edits)
+  figure?: string; // which figure the seed buries (absent in older saves, which all buried the moai)
   statueLost?: number; // statue blocks destroyed so far
 }
 
@@ -284,7 +286,9 @@ class Game {
     this.foams = [];
 
     const tex = buildTextures();
-    this.world = new World(seed, tex, saved?.edits, saved?.flat ?? null);
+    // A saved world keeps the figure it was made with; saves from before the
+    // figure was picked at random always buried the moai.
+    this.world = new World(seed, tex, saved?.edits, saved?.flat ?? null, saved ? (saved.figure ?? 'Moai') : undefined);
     if (saved?.buried) this.world.buried = saved.buried;
     this.scene.add(this.world.group);
     this.setupClouds(tex.clouds);
@@ -299,7 +303,7 @@ class Game {
     this.tapeClear();
 
     this.player = new Player(this.world);
-    const gen = new WorldGenerator(seed);
+    const gen = new WorldGenerator(seed, this.world.figureName);
     this.gen = gen;
     if (saved) {
       this.player.setSpawn(saved.player[0], saved.player[1], saved.player[2]);
@@ -337,6 +341,7 @@ class Game {
       time: this.dayTime,
       flat: this.world.flat,
       buried: this.world.buried,
+      figure: this.world.figureName,
       statueLost: this.world.statueLost,
     };
     try {
@@ -638,20 +643,20 @@ class Game {
     this.sfx.flatten();
   }
 
-  // ---------------- buried moai (cheat) ----------------
+  // ---------------- buried figures (cheat) ----------------
 
   private showMoaiInfo(msg?: string) {
     const el = document.getElementById('cheat-moai-info')!;
     const b = this.world?.buried.at(-1);
     const where = b
       ? `${this.world.buried.length > 1 ? `${this.world.buried.length} buried, latest` : 'One buried'}: ` +
-        `${b.sy} blocks tall at x ${b.x + (b.sx >> 1)}, z ${b.z + (b.sz >> 1)}, crown at y ${b.y + b.sy - 1}.`
-      : 'No moai is buried in this world.';
+        `${b.name.toLowerCase()}, ${b.sy} blocks tall at x ${b.x + (b.sx >> 1)}, z ${b.z + (b.sz >> 1)}, top at y ${b.y + b.sy - 1}.`
+      : 'Nothing is buried in this world.';
     el.textContent = msg ? `${msg} ${where}` : where;
     (document.getElementById('cheat-moai-goto-btn') as HTMLButtonElement).disabled = !b;
   }
 
-  /** Bury a standing moai centered under the player, as big as the slider allows and the ground covers. */
+  /** Bury a random figure centered under the player, as big as the slider allows and the ground covers. */
   buryMoaiHere() {
     if (!this.world || !this.player) return;
     const w = this.world;
@@ -661,8 +666,9 @@ class Game {
     this.camera.getWorldDirection(dir);
     const ang = Math.atan2(dir.x, dir.z); // 0 = +z
     const turns = (4 - Math.round(ang / (Math.PI / 2))) % 4; // facingAfter(turns) ≈ look direction
+    const baked = FIGURES[Math.floor(Math.random() * FIGURES.length)];
     for (let size = this.cheats.moaiSize; size >= 8; size--) {
-      const fig = turn(moai(size), turns);
+      const fig = turn(figure(baked, size), turns);
       const b = planBurial(fig, (x, z) => w.groundAt(x, z), WORLD_SIZE, {
         cover: 3,
         margin: 1,
@@ -672,13 +678,13 @@ class Game {
       b.facing = facingAfter(turns);
       w.buryFigure(fig, b);
       this.sfx.flatten();
-      this.showMoaiInfo(size < this.cheats.moaiSize ? `Ground too shallow here, so it was made ${size} blocks tall.` : 'Buried!');
+      this.showMoaiInfo(size < this.cheats.moaiSize ? `Ground too shallow here, so it was made ${size} blocks long.` : 'Buried!');
       return;
     }
-    this.showMoaiInfo('The ground here is too thin to hide even a small moai.');
+    this.showMoaiInfo(`The ground here is too thin to hide even a small ${baked.name.toLowerCase()}.`);
   }
 
-  /** Teleport onto the ground right above the most recently buried moai. */
+  /** Teleport onto the ground right above the most recently buried figure. */
   gotoMoai() {
     const b = this.world?.buried.at(-1);
     if (!b || !this.player) return;
