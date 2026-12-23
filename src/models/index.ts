@@ -8,7 +8,6 @@ import MOTORCYCLE from './motorcycle';
 import RUBBER_DUCK from './rubber-duck';
 import RABBIT from './rabbit-sitting';
 import RESTING_RABBIT from './rabbit-lying';
-import HORSE from './horse';
 import CHESS_KNIGHT from './chess-knight';
 import HOUSE from './house';
 import WIDE_HOUSE from './house-wide';
@@ -20,7 +19,7 @@ import FISH from './fish';
 import SUNFLOWER from './sunflower';
 
 export const FIGURES: BakedFigure[] = [
-  MOAI, CAR, TRUCK, MOTORCYCLE, RUBBER_DUCK, RABBIT, RESTING_RABBIT, HORSE, CHESS_KNIGHT,
+  MOAI, CAR, TRUCK, MOTORCYCLE, RUBBER_DUCK, RABBIT, RESTING_RABBIT, CHESS_KNIGHT,
   HOUSE, WIDE_HOUSE, SPACE_SHUTTLE, SHUTTLE_ORBITER, LUNAR_MODULE, FOX, FISH, SUNFLOWER,
 ];
 
