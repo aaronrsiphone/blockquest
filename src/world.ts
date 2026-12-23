@@ -74,6 +74,8 @@ export class World {
   data: Uint8Array;
   waterLevel: Uint8Array;
   seed: number;
+  /** Name of the figure this world's seed buries (kept in saves). */
+  figureName = 'Moai';
   chunkMeshes: THREE.Mesh[][][] = []; // per chunk: [solid, glass, water]
   group = new THREE.Group();
   edits = new Map<number, [number, number]>(); // index -> [blockId, waterLevel]
@@ -100,7 +102,7 @@ export class World {
   private visitGen = 0;
   private waterTimer = 0;
 
-  constructor(seed: number, textures: TextureSet, savedEdits?: number[][], savedFlat: FlatBase | null = null) {
+  constructor(seed: number, textures: TextureSet, savedEdits?: number[][], savedFlat: FlatBase | null = null, figureName?: string) {
     this.seed = seed;
     this.textures = textures;
     this.data = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
@@ -133,7 +135,8 @@ export class World {
         this.edits.set(e[0], [e[1], e.length > 2 ? e[2] : e[1] === WATER ? WATER_SOURCE : 0]);
       }
 
-    const gen = new WorldGenerator(seed);
+    const gen = new WorldGenerator(seed, figureName);
+    this.figureName = gen.figure.name;
     if (savedFlat) {
       this.flat = savedFlat;
       this.fillFlat();

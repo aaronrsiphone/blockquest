@@ -1,5 +1,5 @@
 // Cheat menu settings: TNT blast radius, spray-foam radius, terrain
-// flattening (height + surface material), buried moai size and the laser. Saved in localStorage.
+// flattening (height + surface material), buried figure size and the laser. Saved in localStorage.
 import { BLOCKS, DIRT, GRASS, SAND, STONE } from './blocks';
 import { WORLD_HEIGHT } from './worldgen';
 
@@ -10,7 +10,7 @@ export const CHEAT_DEFAULTS = {
   foamRadius: 2.48, // ≈ 64 blocks
   flatHeight: 32, // surface block y of a flattened world
   flatBlock: DIRT, // surface material of a flattened world
-  moaiSize: 40, // height in blocks of a moai buried from the cheat menu
+  moaiSize: 40, // longest side in blocks of a figure buried from the cheat menu
   statueLocked: false, // easy mode: the statue can't be damaged
   laser: false,
   laserPierce: false, // true: one shot vaporizes every block along the beam to the map edge

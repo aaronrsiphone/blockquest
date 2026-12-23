@@ -1,31 +1,50 @@
 // Terrain generation: heights, caves, ores, trees.
 import { fbm2, noise3, rand3, noise2 } from './noise';
 import { loadFigure, turn, planBurial, buryFigure, facingAfter } from './figures';
-import type { Burial, Figure } from './figures';
-import MOAI from './models/moai';
+import type { Burial, Figure, BakedFigure } from './figures';
+import { FIGURES, MOAI } from './models';
 import { AIR, GRASS, DIRT, STONE, SAND, WOOD, LEAVES, WATER, COAL, DIAMOND, BEDROCK, TUFF } from './blocks';
 
 export const WORLD_SIZE = 128;
 export const WORLD_HEIGHT = 64;
 export const WATER_LEVEL = 24;
 
-/** Heights (blocks) tried for the buried moai, biggest first. */
-export const MOAI_HEIGHTS = [48, 44, 40, 36, 32, 28, 24, 20, 16];
-const moaiCache = new Map<number, Figure>();
-/** The moai, upright and facing +z, `height` blocks tall, carved from tuff. */
-export function moai(height: number): Figure {
-  let f = moaiCache.get(height);
-  if (!f) moaiCache.set(height, (f = loadFigure(MOAI, height, TUFF)));
+/** Sizes (longest side, in blocks) tried for a world's buried figure, biggest first. */
+export const FIGURE_SIZES = [48, 44, 40, 36, 32, 28, 24, 20, 16];
+const figureCache = new Map<string, Figure>();
+/**
+ * A baked figure, upright and facing +z, scaled so its longest side is `size`
+ * blocks (for a tall figure like the moai that is its height), carved from tuff.
+ */
+export function figure(baked: BakedFigure, size: number): Figure {
+  const height = Math.max(3, Math.round((size * baked.sy) / Math.max(baked.sx, baked.sy, baked.sz)));
+  const key = `${baked.name}@${height}`;
+  let f = figureCache.get(key);
+  if (!f) figureCache.set(key, (f = loadFigure(baked, height, TUFF)));
   return f;
+}
+
+/** The baked figure with this name (the moai if none matches). */
+export function figureByName(name: string): BakedFigure {
+  return FIGURES.find((f) => f.name === name) ?? MOAI;
+}
+
+/** The figure a fresh world from `seed` buries: one of FIGURES, picked by the seed. */
+export function figureForSeed(seed: number): BakedFigure {
+  return FIGURES[Math.floor(rand3(7, 7, 8, seed + 6161) * FIGURES.length) % FIGURES.length];
 }
 
 export class WorldGenerator {
   seed: number;
-  /** Where generate() buried the moai (null if it found no spot). */
+  /** The figure generate() buries. */
+  figure: BakedFigure;
+  /** Where generate() buried it (null if it found no spot). */
   buried: Burial | null = null;
 
-  constructor(seed: number) {
+  /** `figureName` pins the buried figure (saves made before figures were picked at random hold a moai). */
+  constructor(seed: number, figureName?: string) {
     this.seed = seed;
+    this.figure = figureName ? figureByName(figureName) : figureForSeed(seed);
   }
 
   heightAt(x: number, z: number): number {
@@ -86,12 +105,13 @@ export class WorldGenerator {
       }
     }
 
-    // A moai standing upright, buried whole: the biggest one the ground can
-    // cover (crown 3 blocks down), under the most level ground that fits it.
+    // One figure (picked by the seed) standing upright, buried whole: the
+    // biggest one the ground can cover (top 3 blocks down), under the most
+    // level ground that fits it.
     {
       const turns = Math.floor(rand3(7, 7, 7, s + 5150) * 4);
-      for (const size of MOAI_HEIGHTS) {
-        const fig = turn(moai(size), turns);
+      for (const size of FIGURE_SIZES) {
+        const fig = turn(figure(this.figure, size), turns);
         const b = planBurial(fig, (x, z) => heights[x * WORLD_SIZE + z], WORLD_SIZE, {
           cover: 3,
           margin: 3,
